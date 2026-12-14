@@ -72,6 +72,14 @@ function loadSvgElementAsImage(svgEl) {
       resolve(null);
       return;
     }
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(val);
+    };
+    const timer = setTimeout(() => finish(null), 600);
     try {
       const clone = svgEl.cloneNode(true);
       clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
@@ -80,13 +88,211 @@ function loadSvgElementAsImage(svgEl) {
       const xml = new XMLSerializer().serializeToString(clone);
       const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
       const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = () => resolve(null);
+      img.onload = () => finish(img);
+      img.onerror = () => finish(null);
       img.src = url;
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
+}
+
+export function dataUrlToBlob(dataUrl, BlobCtor) {
+  const str = String(dataUrl || "");
+  const commaIdx = str.indexOf(",");
+  if (commaIdx < 0) return null;
+  const header = str.slice(0, commaIdx);
+  const b64 = str.slice(commaIdx + 1);
+  const mimeMatch = header.match(/data:([^;]+);base64/i);
+  const mime = mimeMatch ? mimeMatch[1] : "image/png";
+
+  let bytes;
+  if (typeof atob === "function") {
+    const binary = atob(b64);
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+  } else if (typeof Buffer !== "undefined") {
+    bytes = new Uint8Array(Buffer.from(b64, "base64"));
+  } else {
+    return null;
+  }
+
+  const Ctor = BlobCtor || (typeof Blob !== "undefined" ? Blob : null);
+  if (!Ctor) return null;
+  return new Ctor([bytes], { type: mime });
+}
+
+export function createPngFile(blob, filename, FileCtor) {
+  if (!blob) return null;
+  const Ctor = FileCtor || (typeof File !== "undefined" ? File : null);
+  if (typeof Ctor !== "function") return null;
+  try {
+    return new Ctor([blob], filename, { type: "image/png" });
+  } catch {
+    return null;
+  }
+}
+
+export function isInAppWebView(nav) {
+  const ua = String((nav && nav.userAgent) || "");
+  return /\b(WhatsApp|Instagram|FBAN|FBAV|FB_IAB|Messenger|Line\/|TikTok|BytedanceWebview|wv)\b/i.test(ua);
+}
+
+export function isIosDevice(nav) {
+  const ua = String((nav && nav.userAgent) || "");
+  const platform = String((nav && nav.platform) || "");
+  const touchPoints = Number(nav && nav.maxTouchPoints) || 0;
+  return /iPad|iPhone|iPod/i.test(ua) || (platform === "MacIntel" && touchPoints > 1);
+}
+
+export function isTouchOrMobileEnvironment(win, nav) {
+  const ua = String((nav && nav.userAgent) || "");
+  if (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua)) {
+    return true;
+  }
+  if (isIosDevice(nav)) return true;
+  if (win && typeof win.matchMedia === "function") {
+    try {
+      if (win.matchMedia("(pointer: coarse)").matches) return true;
+    } catch {
+      // ignore
+    }
+  }
+  return false;
+}
+
+export function triggerDomAnchorDownload(doc, href, filename) {
+  if (!doc || !href) return false;
+  try {
+    const link = doc.createElement("a");
+    link.download = filename;
+    link.href = href;
+    link.rel = "noopener";
+    link.style.display = "none";
+    const parent = doc.body || doc.documentElement;
+    if (parent && typeof parent.appendChild === "function") {
+      parent.appendChild(link);
+    }
+    link.click();
+    if (parent && typeof parent.removeChild === "function" && link.parentNode === parent) {
+      parent.removeChild(link);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function tryNativeFileShare(pngFile, shareTitle, navOverride) {
+  const nav = navOverride || (typeof navigator !== "undefined" ? navigator : null);
+  if (!pngFile || !nav || typeof nav.share !== "function") {
+    return { status: "unsupported" };
+  }
+  try {
+    if (typeof nav.canShare === "function" && !nav.canShare({ files: [pngFile] })) {
+      return { status: "unsupported" };
+    }
+  } catch {
+    return { status: "unsupported" };
+  }
+  try {
+    await nav.share({ files: [pngFile], title: shareTitle });
+    return { status: "shared" };
+  } catch (err) {
+    if (err && err.name === "AbortError") {
+      return { status: "cancelled" };
+    }
+    try {
+      await nav.share({ files: [pngFile] });
+      return { status: "shared" };
+    } catch (err2) {
+      if (err2 && err2.name === "AbortError") {
+        return { status: "cancelled" };
+      }
+      return { status: "failed", error: err2 || err };
+    }
+  }
+}
+
+/**
+ * Flujo Opción B para exportar PNG en celular y escritorio:
+ * - WebViews (WhatsApp/Instagram/Facebook): abre vista previa directa (evita bloqueo silencioso).
+ * - Móvil con Web Share de archivos: intenta compartir síncronamente; si falla (ej. NotAllowedError), abre vista previa.
+ * - iOS sin Web Share de archivos: abre vista previa (enlace real + mantener presionado para Guardar en Fotos).
+ * - Escritorio o Android sin Web Share: descarga directa con <a download> adjunto al DOM + revocación segura (60s).
+ */
+export async function exportCanvasPng({
+  canvas,
+  filename,
+  shareTitle = "Resumen Pusio.26",
+  onFallbackPreview = null,
+  env = null
+}) {
+  if (!canvas) return { ok: false, method: "error" };
+  const win = (env && env.window) || (typeof window !== "undefined" ? window : null);
+  const doc = (env && env.document) || (typeof document !== "undefined" ? document : null);
+  const nav = (env && env.navigator) || (typeof navigator !== "undefined" ? navigator : null);
+  const urlApi = (env && env.URL) || (typeof URL !== "undefined" ? URL : null);
+
+  const dataUrl = canvas.toDataURL("image/png");
+  const blob = dataUrlToBlob(dataUrl, env && env.Blob);
+  const pngFile = blob ? createPngFile(blob, filename, env && env.File) : null;
+  const objectUrl =
+    blob && urlApi && typeof urlApi.createObjectURL === "function"
+      ? urlApi.createObjectURL(blob)
+      : null;
+
+  const previewPayload = { dataUrl, objectUrl, blob, pngFile, filename, shareTitle };
+  const isWebView = isInAppWebView(nav);
+  const isIos = isIosDevice(nav);
+  const isMobile = isTouchOrMobileEnvironment(win, nav);
+
+  if (isWebView && typeof onFallbackPreview === "function") {
+    onFallbackPreview(previewPayload);
+    return { ok: true, method: "preview" };
+  }
+
+  if (isMobile && pngFile && nav && typeof nav.share === "function") {
+    const shareRes = await tryNativeFileShare(pngFile, shareTitle, nav);
+    if (shareRes.status === "shared") {
+      if (objectUrl && urlApi && typeof urlApi.revokeObjectURL === "function") {
+        setTimeout(() => { try { urlApi.revokeObjectURL(objectUrl); } catch {} }, 60000);
+      }
+      return { ok: true, method: "shared" };
+    }
+    if (shareRes.status === "cancelled") {
+      if (objectUrl && urlApi && typeof urlApi.revokeObjectURL === "function") {
+        setTimeout(() => { try { urlApi.revokeObjectURL(objectUrl); } catch {} }, 5000);
+      }
+      return { ok: true, method: "cancelled" };
+    }
+    if (typeof onFallbackPreview === "function") {
+      onFallbackPreview(previewPayload);
+      return { ok: true, method: "preview" };
+    }
+  }
+
+  if (isMobile && isIos && typeof onFallbackPreview === "function") {
+    onFallbackPreview(previewPayload);
+    return { ok: true, method: "preview" };
+  }
+
+  const downloadHref = objectUrl || dataUrl;
+  const downloaded = triggerDomAnchorDownload(doc, downloadHref, filename);
+  if (downloaded) {
+    if (objectUrl && urlApi && typeof urlApi.revokeObjectURL === "function") {
+      setTimeout(() => { try { urlApi.revokeObjectURL(objectUrl); } catch {} }, 60000);
+    }
+    return { ok: true, method: "download" };
+  }
+
+  if (typeof onFallbackPreview === "function") {
+    onFallbackPreview(previewPayload);
+    return { ok: true, method: "preview" };
+  }
+  return { ok: false, method: "error" };
 }
 
 function drawMiniRing(ctx, cx, cy, r, pct, color, trackColor, valueText, labelText, palette) {
@@ -129,7 +335,8 @@ export async function downloadSummaryCardPng({
   supplies = [],
   suppliesEstTotal = 0,
   responsible = [],
-  groupStats = { confirmedUsers: 0, totalUsers: 12, usedSeats: 0, totalSeats: 16, confirmedActs: 0, estimatedPerPerson: 0 }
+  groupStats = { confirmedUsers: 0, totalUsers: 12, usedSeats: 0, totalSeats: 16, confirmedActs: 0, estimatedPerPerson: 0 },
+  onFallbackPreview = null
 }) {
   const isDark = document.documentElement.getAttribute("data-theme") === "dark";
   const levelColors = isDark ? LEVEL_COLORS_DARK : LEVEL_COLORS_LIGHT;
@@ -449,21 +656,25 @@ export async function downloadSummaryCardPng({
   );
 
   const slug = String(name || "invitado")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/(^-|-$)/g, "");
-  const link = document.createElement("a");
-  link.download = `pusio26-resumen-${slug || "mi-pase"}.png`;
-  link.href = canvas.toDataURL("image/png");
-  link.click();
-  return true;
+  const filename = `pusio26-resumen-${slug || "mi-pase"}.png`;
+  return exportCanvasPng({
+    canvas,
+    filename,
+    shareTitle: `Pase de ${name || "Invitado"} · Pusio.26`,
+    onFallbackPreview
+  });
 }
 
 /**
  * Generador de tarjeta PNG móvil (1200px Retina) únicamente del ESTADO DEL GRUPO,
  * pensada para compartir en WhatsApp y motivar participación.
  */
-export function downloadGroupSummaryPng({
+export async function downloadGroupSummaryPng({
   daysLeft = 0,
   confirmedUsers = 0,
   totalUsers = 12,
@@ -471,7 +682,8 @@ export function downloadGroupSummaryPng({
   totalSeats = 16,
   confirmedActs = [],
   topProposed = [],
-  estimatedPerPerson = 0
+  estimatedPerPerson = 0,
+  onFallbackPreview = null
 }) {
   const isDark = document.documentElement.getAttribute("data-theme") === "dark";
   const levelColors = isDark ? LEVEL_COLORS_DARK : LEVEL_COLORS_LIGHT;
@@ -674,9 +886,10 @@ export function downloadGroupSummaryPng({
   ctx.fillText("Entra a Pusio.26 para votar, apartar tu coche y elegir qué llevas", W / 2, y);
   ctx.textAlign = "left";
 
-  const link = document.createElement("a");
-  link.download = "pusio26-resumen-grupo.png";
-  link.href = canvas.toDataURL("image/png");
-  link.click();
-  return true;
+  return exportCanvasPng({
+    canvas,
+    filename: "pusio26-resumen-grupo.png",
+    shareTitle: "Estado del Grupo · Pusio.26",
+    onFallbackPreview
+  });
 }

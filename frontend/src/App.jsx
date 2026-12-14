@@ -4,6 +4,16 @@ import { supabase, signOut } from "./lib/supabase";
 import { apiRequest } from "./lib/api";
 import { applyTheme, getInitialTheme } from "./lib/theme";
 import { fetchChelemWeather } from "./lib/weather";
+import {
+  applyOptimisticVote,
+  applyOptimisticSupplyClaim,
+  applyOptimisticResponsible,
+  applyOptimisticBoardGameVote,
+  applyOptimisticBoardGameOwner,
+  applyOptimisticCarPassenger,
+  applyOptimisticAttendance,
+  applyOptimisticContestVote
+} from "./lib/optimistic";
 import LoginGate from "./components/LoginGate";
 import TopBar from "./components/TopBar";
 import MobileBottomNav from "./components/MobileBottomNav";
@@ -31,6 +41,7 @@ export default function App() {
   const [toast, setToast] = useState("");
   const lastLoadedTokenRef = useRef("");
   const toastTimerRef = useRef(null);
+  const mutationSeqRef = useRef(0);
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -102,12 +113,17 @@ export default function App() {
     };
   }, []);
 
-  const loadBootstrap = useCallback(async (accessToken) => {
+  const loadBootstrap = useCallback(async (accessToken, { silent = false, expectedSeq = null } = {}) => {
     if (!accessToken) return;
-    setLoadingData(true);
-    setAuthError("");
+    if (!silent) {
+      setLoadingData(true);
+      setAuthError("");
+    }
     try {
       const data = await apiRequest("/api/bootstrap", { token: accessToken });
+      if (expectedSeq !== null && expectedSeq !== mutationSeqRef.current) {
+        return;
+      }
       setBootstrap(data);
     } catch (err) {
       const msg = err.detail || "No se pudo verificar tu sesión en el servidor.";
@@ -120,10 +136,10 @@ export default function App() {
           if (!prev) setAuthError(msg);
           return prev;
         });
-        showToast(msg);
+        if (!silent) showToast(msg);
       }
     } finally {
-      setLoadingData(false);
+      if (!silent) setLoadingData(false);
     }
   }, [showToast]);
 
@@ -212,13 +228,25 @@ export default function App() {
   const isRestricted = me.role === "restricted_voter";
   const token = session.access_token;
 
-  async function runApi(fn, successMsg) {
+  async function runApi(fn, successMsg, optimisticUpdater = null) {
+    const seq = ++mutationSeqRef.current;
+    if (typeof optimisticUpdater === "function") {
+      setBootstrap((prev) => optimisticUpdater(prev));
+    }
     try {
       const res = await fn();
-      await loadBootstrap(token);
       if (successMsg) showToast(successMsg);
+      // Reconciliación silenciosa en segundo plano sin bloquear el feedback visual
+      if (typeof optimisticUpdater === "function") {
+        loadBootstrap(token, { silent: true, expectedSeq: seq });
+      } else {
+        await loadBootstrap(token, { silent: true, expectedSeq: seq });
+      }
       return res ?? true;
     } catch (err) {
+      if (typeof optimisticUpdater === "function") {
+        await loadBootstrap(token, { silent: true });
+      }
       showToast(err.detail || "No se pudo completar la acción.");
       return false;
     }
@@ -252,7 +280,11 @@ export default function App() {
           <PlanView
             bootstrap={bootstrap}
             onVoteActivity={(id, vote_type) =>
-              runApi(() => apiRequest(`/api/activities/${id}/vote`, { method: "POST", body: { vote_type }, token }))
+              runApi(
+                () => apiRequest(`/api/activities/${id}/vote`, { method: "POST", body: { vote_type }, token }),
+                null,
+                (prev) => applyOptimisticVote(prev, id, vote_type)
+              )
             }
             onCreateActivity={(payload) =>
               runApi(() => apiRequest("/api/activities", { method: "POST", body: payload, token }), "Propuesta publicada")
@@ -272,14 +304,19 @@ export default function App() {
             onToggleResponsible={(id) =>
               runApi(
                 () => apiRequest(`/api/activities/${id}/responsible`, { method: "POST", token }),
-                "Responsable actualizado"
+                "Responsable actualizado",
+                (prev) => applyOptimisticResponsible(prev, id)
               )
             }
             onDeleteActivity={(id) =>
               runApi(() => apiRequest(`/api/activities/${id}`, { method: "DELETE", token }), "Actividad eliminada")
             }
             onToggleSupplyClaim={(id) =>
-              runApi(() => apiRequest(`/api/supplies/${id}/claim`, { method: "POST", token }))
+              runApi(
+                () => apiRequest(`/api/supplies/${id}/claim`, { method: "POST", token }),
+                null,
+                (prev) => applyOptimisticSupplyClaim(prev, id)
+              )
             }
             onCreateBasicSupply={(payload) =>
               runApi(() => apiRequest("/api/supplies", { method: "POST", body: payload, token }), "Insumo agregado")
@@ -294,10 +331,18 @@ export default function App() {
               runApi(() => apiRequest(`/api/activities/${activityId}/boardgames`, { method: "POST", body: payload, token }), "Juego agregado")
             }
             onToggleBoardGameVote={(activityId, gameId) =>
-              runApi(() => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}/vote`, { method: "POST", token }))
+              runApi(
+                () => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}/vote`, { method: "POST", token }),
+                null,
+                (prev) => applyOptimisticBoardGameVote(prev, activityId, gameId)
+              )
             }
             onToggleBoardGameOwner={(activityId, gameId) =>
-              runApi(() => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}/owner`, { method: "POST", token }))
+              runApi(
+                () => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}/owner`, { method: "POST", token }),
+                null,
+                (prev) => applyOptimisticBoardGameOwner(prev, activityId, gameId)
+              )
             }
             onDeleteBoardGame={(activityId, gameId) =>
               runApi(() => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}`, { method: "DELETE", token }), "Juego quitado")
@@ -313,7 +358,11 @@ export default function App() {
               runApi(() => apiRequest("/api/cars", { method: "PUT", body: payload, token }), "Coche guardado")
             }
             onToggleCarPassenger={(carId) =>
-              runApi(() => apiRequest(`/api/cars/${carId}/passengers`, { method: "POST", token }), "Asiento actualizado")
+              runApi(
+                () => apiRequest(`/api/cars/${carId}/passengers`, { method: "POST", token }),
+                "Asiento actualizado",
+                (prev) => applyOptimisticCarPassenger(prev, carId)
+              )
             }
             onCreateExpense={(payload) =>
               runApi(() => apiRequest("/api/expenses", { method: "POST", body: payload, token }), "Gasto registrado")
@@ -331,7 +380,11 @@ export default function App() {
             bootstrap={bootstrap}
             onOpenMyProfile={() => setProfileOpen(true)}
             onUpdateAttendance={(attendance) =>
-              runApi(() => apiRequest("/api/group/attendance", { method: "PATCH", body: { attendance }, token }), "Asistencia actualizada")
+              runApi(
+                () => apiRequest("/api/group/attendance", { method: "PATCH", body: { attendance }, token }),
+                "Asistencia actualizada",
+                (prev) => applyOptimisticAttendance(prev, attendance)
+              )
             }
             onSaveRobot={(payload) =>
               runApi(
@@ -343,7 +396,11 @@ export default function App() {
               runApi(() => apiRequest("/api/contest/submissions", { method: "PUT", body: payload, token }), "Pus.io postulado al concurso")
             }
             onVoteContest={(submission_id) =>
-              runApi(() => apiRequest("/api/contest/vote", { method: "POST", body: { submission_id }, token }), "Voto registrado")
+              runApi(
+                () => apiRequest("/api/contest/vote", { method: "POST", body: { submission_id }, token }),
+                "Voto registrado",
+                (prev) => applyOptimisticContestVote(prev, submission_id)
+              )
             }
             onRestrictedAttempt={() => showToast(me.restricted_message)}
           />
@@ -360,7 +417,11 @@ export default function App() {
         bootstrap={bootstrap}
         onClose={() => setProfileOpen(false)}
         onUpdateAttendance={(attendance) =>
-          runApi(() => apiRequest("/api/group/attendance", { method: "PATCH", body: { attendance }, token }), "Asistencia actualizada")
+          runApi(
+            () => apiRequest("/api/group/attendance", { method: "PATCH", body: { attendance }, token }),
+            "Asistencia actualizada",
+            (prev) => applyOptimisticAttendance(prev, attendance)
+          )
         }
         onSaveCustomTitle={(payload) =>
           runApi(() => apiRequest("/api/group/robot", { method: "PATCH", body: payload, token }), "Título actualizado")

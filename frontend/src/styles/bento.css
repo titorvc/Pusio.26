@@ -1802,3 +1802,63 @@ h1, h2, h3, h4, .brand-mark, .bento-title, .stage-title, .activity-title {
   opacity: 0.68;
   background: var(--bg-subtle);
 }
+
+/* Feedback táctil inmediato en móvil (<16ms) */
+.segmented-btn:active,
+.vote-btn:active,
+.icon-btn:active,
+.mobile-nav-btn:active,
+.tab-btn:active {
+  transform: scale(0.96);
+  transition-duration: 0.05s;
+}
+
+/* Modal de respaldo de descarga/guardado de imagen PNG en móvil y WebViews */
+.overlay-backdrop.summary-export-backdrop {
+  z-index: 90;
+}
+
+.summary-export-modal {
+  max-width: min(94vw, 480px);
+}
+
+.summary-export-preview-frame {
+  max-height: 58vh;
+  overflow-y: auto;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  padding: 6px;
+}
+
+.summary-export-preview-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  user-select: auto;
+  -webkit-touch-callout: default;
+}
+
+.summary-export-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.summary-export-action-btn {
+  flex: 1 1 130px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
+.summary-export-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--ink-muted);
+  text-align: center;
+}

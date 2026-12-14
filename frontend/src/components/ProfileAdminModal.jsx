@@ -17,7 +17,7 @@ import {
 import PersonProgressRing from "./PersonProgressRing";
 import { useBodyScrollLock } from "../lib/useBodyScrollLock";
 import { EDITORIAL_SWATCHES } from "../lib/bottts";
-import { downloadSummaryCardPng, downloadGroupSummaryPng } from "../lib/summary_image";
+import { downloadSummaryCardPng, downloadGroupSummaryPng, tryNativeFileShare } from "../lib/summary_image";
 import { getDaysToChelem } from "../lib/theme";
 import {
   TITLE_CATALOG,
@@ -56,7 +56,33 @@ export default function ProfileAdminModal({
   const [draftAura, setDraftAura] = useState("#E11D48");
   const [auditEntries, setAuditEntries] = useState([]);
   const [loadingAudit, setLoadingAudit] = useState(false);
+  const [exportPreview, setExportPreview] = useState(null);
   const avatarWrapRef = useRef(null);
+
+  const closeExportPreview = () => {
+    setExportPreview((prev) => {
+      if (prev && prev.objectUrl) {
+        try {
+          URL.revokeObjectURL(prev.objectUrl);
+        } catch {
+          // ignore
+        }
+      }
+      return null;
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (exportPreview && exportPreview.objectUrl) {
+        try {
+          URL.revokeObjectURL(exportPreview.objectUrl);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [exportPreview]);
 
   const me = bootstrap?.me;
   const myEmail = (me?.email || "").toLowerCase();
@@ -189,7 +215,7 @@ export default function ProfileAdminModal({
 
   async function handleDownloadSummary() {
     const svgEl = avatarWrapRef.current?.querySelector(".person-ring-inner svg") || null;
-    const ok = await downloadSummaryCardPng({
+    const res = await downloadSummaryCardPng({
       name: me.name,
       attendanceLabel: ATTENDANCE_TEXT[myUser?.attendance] || "Pendiente",
       titleLabel: myProgress?.activeTitle?.label || "",
@@ -210,19 +236,24 @@ export default function ProfileAdminModal({
         totalSeats,
         confirmedActs: confirmedActs.length,
         estimatedPerPerson: settlement.estimated_per_person_mxn || 0
-      }
+      },
+      onFallbackPreview: (payload) => setExportPreview(payload)
     });
-    if (onCopySuccess) {
-      onCopySuccess(ok ? "Resumen descargado como imagen" : "No se pudo generar la imagen");
+    if (onCopySuccess && res && res.method !== "preview" && res.method !== "cancelled") {
+      onCopySuccess(
+        res.ok
+          ? (res.method === "shared" ? "Resumen compartido" : "Resumen descargado como imagen")
+          : "No se pudo generar la imagen"
+      );
     }
   }
 
-  function handleDownloadGroupSummary() {
+  async function handleDownloadGroupSummary() {
     const topProposed = [...activities]
       .filter((a) => a.decision_status === "proposed")
       .sort((a, b) => ((b.votes || []).length - (b.downvotes || []).length) - ((a.votes || []).length - (a.downvotes || []).length))
       .slice(0, 4);
-    const ok = downloadGroupSummaryPng({
+    const res = await downloadGroupSummaryPng({
       daysLeft: getDaysToChelem(),
       confirmedUsers,
       totalUsers: users.length,
@@ -230,10 +261,26 @@ export default function ProfileAdminModal({
       totalSeats,
       confirmedActs,
       topProposed,
-      estimatedPerPerson: settlement.estimated_per_person_mxn || 0
+      estimatedPerPerson: settlement.estimated_per_person_mxn || 0,
+      onFallbackPreview: (payload) => setExportPreview(payload)
     });
-    if (onCopySuccess) {
-      onCopySuccess(ok ? "Resumen del grupo descargado" : "No se pudo generar la imagen");
+    if (onCopySuccess && res && res.method !== "preview" && res.method !== "cancelled") {
+      onCopySuccess(
+        res.ok
+          ? (res.method === "shared" ? "Resumen del grupo compartido" : "Resumen del grupo descargado")
+          : "No se pudo generar la imagen"
+      );
+    }
+  }
+
+  async function handleShareExportPreview() {
+    if (!exportPreview?.pngFile) return;
+    const res = await tryNativeFileShare(exportPreview.pngFile, exportPreview.shareTitle);
+    if (res.status === "shared") {
+      if (onCopySuccess) onCopySuccess("Resumen compartido");
+      closeExportPreview();
+    } else if (res.status === "failed" || res.status === "unsupported") {
+      if (onCopySuccess) onCopySuccess("Mantén presionada la imagen para guardarla en Fotos");
     }
   }
 
@@ -722,6 +769,56 @@ export default function ProfileAdminModal({
           </div>
         )}
       </div>
+
+      {exportPreview && (
+        <div
+          className="overlay-backdrop summary-export-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Vista previa del resumen en imagen"
+          onClick={(e) => {
+            e.stopPropagation();
+            closeExportPreview();
+          }}
+        >
+          <div className="modal-panel summary-export-modal" onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+              <h3 style={{ margin: 0, fontSize: "1.02rem" }}>Tu resumen en imagen</h3>
+              <button type="button" className="icon-btn" onClick={closeExportPreview} aria-label="Cerrar vista previa">
+                <X size={16} />
+              </button>
+            </div>
+            <div className="summary-export-preview-frame">
+              <img
+                src={exportPreview.dataUrl}
+                alt="Resumen Pusio.26"
+                className="summary-export-preview-img"
+              />
+            </div>
+            <div className="summary-export-actions">
+              <a
+                href={exportPreview.objectUrl || exportPreview.dataUrl}
+                download={exportPreview.filename}
+                className="btn btn-primary summary-export-action-btn"
+              >
+                Descargar PNG
+              </a>
+              {exportPreview.pngFile && typeof navigator !== "undefined" && typeof navigator.share === "function" && (
+                <button
+                  type="button"
+                  className="btn summary-export-action-btn"
+                  onClick={handleShareExportPreview}
+                >
+                  Compartir
+                </button>
+              )}
+            </div>
+            <p className="summary-export-hint">
+              Si tu celular no inicia la descarga, mantén presionada la imagen y elige <strong>Guardar en Fotos</strong>.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
