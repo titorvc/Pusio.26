@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: pusio26-api
+    runtime: python
+    rootDir: backend
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: STORAGE_BACKEND
+        value: postgres
+      - key: ALLOWED_ORIGINS
+        value: https://titorvc.github.io,http://localhost:5173
+      - key: SUPABASE_URL
+        value: https://zrxingfpnczypophqbai.supabase.co
+      - key: SUPABASE_JWT_SECRET
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

@@ -1,0 +1,727 @@
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import {
+  X,
+  ShieldCheck,
+  ShieldAlert,
+  Award,
+  Palette,
+  ChevronRight,
+  Check,
+  Lock,
+  Download,
+  ShoppingBag,
+  Sparkles,
+  CarFront,
+  Layers
+} from "lucide-react";
+import PersonProgressRing from "./PersonProgressRing";
+import { useBodyScrollLock } from "../lib/useBodyScrollLock";
+import { EDITORIAL_SWATCHES } from "../lib/bottts";
+import { downloadSummaryCardPng, downloadGroupSummaryPng } from "../lib/summary_image";
+import { getDaysToChelem } from "../lib/theme";
+import {
+  TITLE_CATALOG,
+  TITLE_RANK_META,
+  evaluateAllPeopleProgress,
+  getPersonSuppliesSummary,
+  getPersonTravelLine,
+  getTakenTitleMap
+} from "../lib/person_progress";
+
+const RANK_ORDER = ["legacy", "master", "distinguished", "notable", "base"];
+
+const ATTENDANCE_TEXT = {
+  confirmed: "Confirmado",
+  seen: "Visto",
+  pending: "Pendiente",
+  declined: "No voy"
+};
+
+export default function ProfileAdminModal({
+  open,
+  bootstrap,
+  onClose,
+  onUpdateAttendance,
+  onSaveCustomTitle,
+  onOpenRobotStudio,
+  onAdminChangeRole,
+  onFetchAuditLog,
+  onRestrictedAttempt,
+  onCopySuccess
+}) {
+  const [tab, setTab] = useState("me"); // 'me' | 'global' | 'admin'
+  const [titlesOpen, setTitlesOpen] = useState(false);
+  const [openRank, setOpenRank] = useState(null);
+  const [savingTitleId, setSavingTitleId] = useState("");
+  const [draftAura, setDraftAura] = useState("#E11D48");
+  const [auditEntries, setAuditEntries] = useState([]);
+  const [loadingAudit, setLoadingAudit] = useState(false);
+  const avatarWrapRef = useRef(null);
+
+  const me = bootstrap?.me;
+  const myEmail = (me?.email || "").toLowerCase();
+  const isAdmin = me?.role === "admin";
+  const isRestricted = me?.role === "restricted_voter";
+  const users = bootstrap?.users || [];
+  const activities = bootstrap?.activities || [];
+  const supplies = bootstrap?.supplies || [];
+  const cars = bootstrap?.cars || [];
+  const settlement = bootstrap?.settlement || {};
+
+  const myUser = useMemo(
+    () => users.find((u) => (u.email || "").toLowerCase() === myEmail) || null,
+    [users, myEmail]
+  );
+  const myProgress = useMemo(() => {
+    if (!bootstrap) return null;
+    return evaluateAllPeopleProgress(bootstrap).get(myEmail) || null;
+  }, [bootstrap, myEmail]);
+  const takenMap = useMemo(() => getTakenTitleMap(users), [users]);
+  const unlockedSet = useMemo(
+    () => new Set((myProgress?.unlockedTitles || []).map((t) => t.id)),
+    [myProgress]
+  );
+
+  const myBalance = useMemo(
+    () => (settlement.balances || []).find((b) => (b.email || "").toLowerCase() === myEmail) || null,
+    [settlement.balances, myEmail]
+  );
+
+  const activityById = useMemo(() => {
+    const m = new Map();
+    activities.forEach((a) => m.set(a.id, a));
+    return m;
+  }, [activities]);
+
+  const myResponsible = useMemo(
+    () =>
+      activities.filter(
+        (a) => (a.responsible_email || "").toLowerCase() === myEmail && a.decision_status !== "cancelled"
+      ),
+    [activities, myEmail]
+  );
+
+  const myVoted = useMemo(
+    () => activities.filter((a) => (a.votes || []).includes(myEmail) && a.decision_status !== "cancelled"),
+    [activities, myEmail]
+  );
+
+  const mySupplies = useMemo(() => getPersonSuppliesSummary(myEmail, bootstrap), [myEmail, bootstrap]);
+  const myTravelLine = useMemo(() => getPersonTravelLine(myEmail, bootstrap), [myEmail, bootstrap]);
+
+  useEffect(() => {
+    setDraftAura(myUser?.aura_color || "#E11D48");
+  }, [myUser?.aura_color, open]);
+
+  const mySuppliesEstTotal = useMemo(
+    () => mySupplies.reduce((acc, s) => acc + (s.estShare || 0), 0),
+    [mySupplies]
+  );
+
+  const titlesByRank = useMemo(() => {
+    return RANK_ORDER.map((rankKey) => {
+      const allInRank = TITLE_CATALOG.filter((t) => t.rank === rankKey);
+      const unlocked = allInRank.filter((t) => unlockedSet.has(t.id));
+      const locked = allInRank.filter((t) => !unlockedSet.has(t.id));
+      return {
+        rankKey,
+        meta: TITLE_RANK_META[rankKey],
+        unlockedCount: unlocked.length,
+        totalCount: allInRank.length,
+        items: [...unlocked, ...locked]
+      };
+    });
+  }, [unlockedSet]);
+
+  useEffect(() => {
+    if (!open) return;
+    setTab("me");
+    setTitlesOpen(false);
+    setOpenRank(null);
+  }, [open]);
+
+  useBodyScrollLock(open && Boolean(me));
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open || !me) return null;
+
+  const activeLabelLower = (myProgress?.activeTitle?.label || "").toLowerCase();
+  const confirmedUsers = users.filter((u) => u.attendance === "confirmed").length;
+  const confirmedActs = activities.filter((a) => a.decision_status === "confirmed");
+  const totalSeats = cars.reduce((acc, c) => acc + (Number(c.seats) || 0), 0);
+  const usedSeats = cars.reduce((acc, c) => acc + (c.passengers || []).length, 0);
+  const netAmt = Math.round(myBalance?.net_balance_mxn || 0);
+  const balanceText =
+    netAmt > 0 ? `Te deben $${netAmt}` : netAmt < 0 ? `Debes $${Math.abs(netAmt)}` : "Al corriente";
+
+  async function handleEquipTitle(titleLabel, keyId) {
+    if (isRestricted) {
+      onRestrictedAttempt();
+      return;
+    }
+    setSavingTitleId(keyId);
+    try {
+      await onSaveCustomTitle({ custom_title: titleLabel });
+    } finally {
+      setSavingTitleId("");
+    }
+  }
+
+  async function handleLoadAudit() {
+    setLoadingAudit(true);
+    try {
+      const res = await onFetchAuditLog();
+      if (res && Array.isArray(res.entries)) setAuditEntries(res.entries);
+    } catch {
+      setAuditEntries([]);
+    } finally {
+      setLoadingAudit(false);
+    }
+  }
+
+  async function handleDownloadSummary() {
+    const svgEl = avatarWrapRef.current?.querySelector(".person-ring-inner svg") || null;
+    const ok = await downloadSummaryCardPng({
+      name: me.name,
+      attendanceLabel: ATTENDANCE_TEXT[myUser?.attendance] || "Pendiente",
+      titleLabel: myProgress?.activeTitle?.label || "",
+      titleRank: myProgress?.activeTitle?.rank || "base",
+      levelKey: myProgress?.level?.key || "stone",
+      progressPct: myProgress?.progressPct || 0,
+      ringColor: myProgress?.memberColor || myUser?.aura_color || "",
+      pillars: myProgress?.pillars || [],
+      avatarSvgEl: svgEl,
+      travelLine: myTravelLine,
+      supplies: mySupplies,
+      suppliesEstTotal: mySuppliesEstTotal,
+      responsible: myResponsible,
+      groupStats: {
+        confirmedUsers,
+        totalUsers: users.length,
+        usedSeats,
+        totalSeats,
+        confirmedActs: confirmedActs.length,
+        estimatedPerPerson: settlement.estimated_per_person_mxn || 0
+      }
+    });
+    if (onCopySuccess) {
+      onCopySuccess(ok ? "Resumen descargado como imagen" : "No se pudo generar la imagen");
+    }
+  }
+
+  function handleDownloadGroupSummary() {
+    const topProposed = [...activities]
+      .filter((a) => a.decision_status === "proposed")
+      .sort((a, b) => ((b.votes || []).length - (b.downvotes || []).length) - ((a.votes || []).length - (a.downvotes || []).length))
+      .slice(0, 4);
+    const ok = downloadGroupSummaryPng({
+      daysLeft: getDaysToChelem(),
+      confirmedUsers,
+      totalUsers: users.length,
+      usedSeats,
+      totalSeats,
+      confirmedActs,
+      topProposed,
+      estimatedPerPerson: settlement.estimated_per_person_mxn || 0
+    });
+    if (onCopySuccess) {
+      onCopySuccess(ok ? "Resumen del grupo descargado" : "No se pudo generar la imagen");
+    }
+  }
+
+  return (
+    <div className="overlay-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
+      <div className="modal-panel summary-modal" onClick={(e) => e.stopPropagation()}>
+        {/* Navegación superior limpia del modal */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <div className="segmented" role="tablist" aria-label="Secciones de perfil y resumen">
+            <button
+              type="button"
+              className={`segmented-btn ${tab === "me" ? "is-active" : ""}`}
+              onClick={() => setTab("me")}
+            >
+              Mi perfil
+            </button>
+            <button
+              type="button"
+              className={`segmented-btn ${tab === "global" ? "is-active" : ""}`}
+              onClick={() => setTab("global")}
+            >
+              Global
+            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                className={`segmented-btn ${tab === "admin" ? "is-active" : ""}`}
+                onClick={() => setTab("admin")}
+              >
+                Admin
+              </button>
+            )}
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Cerrar">
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* PESTAÑA 1: MI PERFIL + SUB-MENÚ DE TÍTULOS + MI RESUMEN */}
+        {tab === "me" && (
+          <div className="summary-pass">
+            {/* Cabecera limpia: Robot + Nombre + Título + 2 íconos (Títulos y Paleta) */}
+            <div className="summary-pass-head">
+              <div ref={avatarWrapRef}>
+                <PersonProgressRing
+                  config={myUser?.robot_config}
+                  seed={myEmail}
+                  size={54}
+                  pct={myProgress?.progressPct || 0}
+                  levelKey={myProgress?.level.key || "stone"}
+                  customColor={myProgress?.memberColor || myUser?.aura_color}
+                />
+              </div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: "1.02rem", letterSpacing: "-0.02em" }}>{me.name}</strong>
+                  <span className="summary-meta-pill">
+                    {ATTENDANCE_TEXT[myUser?.attendance] || "Pendiente"}
+                  </span>
+                </div>
+                {myProgress && (
+                  <span className={`title-editorial rank-${myProgress.activeTitle.rank}`} style={{ display: "inline-block", marginTop: 2 }}>
+                    {myProgress.activeTitle.label}
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className={`icon-btn ${titlesOpen ? "is-active" : ""}`}
+                  onClick={() => setTitlesOpen((v) => !v)}
+                  title={`Elegir título (${myProgress?.unlockedTitles.length || 0}/${TITLE_CATALOG.length})`}
+                  aria-label="Elegir título por rango"
+                  aria-expanded={titlesOpen}
+                >
+                  <Award size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => (isRestricted ? onRestrictedAttempt() : onOpenRobotStudio())}
+                  title="Personalizar mi robot"
+                  aria-label="Personalizar mi robot"
+                >
+                  <Palette size={16} />
+                </button>
+              </div>
+            </div>
+
+            {/* Sub-menú acordeón de Títulos agrupados por rango */}
+            {titlesOpen && (
+              <div className="titles-accordion" aria-label="Títulos agrupados por rango">
+                <div className="titles-accordion-top">
+                  <span className="bento-eyebrow">
+                    Títulos por rango ({myProgress?.unlockedTitles.length || 0}/{TITLE_CATALOG.length})
+                  </span>
+                  {myUser?.custom_title && (
+                    <button
+                      type="button"
+                      className="titles-reset-link"
+                      disabled={savingTitleId === "__auto__"}
+                      onClick={() => handleEquipTitle("", "__auto__")}
+                    >
+                      Usar automático
+                    </button>
+                  )}
+                </div>
+
+                {titlesByRank.map((group) => {
+                  const isOpen = openRank === group.rankKey;
+                  return (
+                    <div key={group.rankKey} className="titles-rank-group">
+                      <button
+                        type="button"
+                        className="titles-rank-header"
+                        onClick={() => setOpenRank(isOpen ? null : group.rankKey)}
+                        aria-expanded={isOpen}
+                      >
+                        <span className={`title-editorial rank-${group.rankKey}`}>
+                          {group.meta?.label || group.rankKey}
+                        </span>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                          <span className="mono" style={{ fontSize: "0.72rem", color: "var(--ink-muted)" }}>
+                            {group.unlockedCount}/{group.totalCount}
+                          </span>
+                          <ChevronRight
+                            size={14}
+                            style={{
+                              color: "var(--ink-muted)",
+                              transform: isOpen ? "rotate(90deg)" : "rotate(0deg)",
+                              transition: "transform 0.16s ease"
+                            }}
+                          />
+                        </span>
+                      </button>
+
+                      {isOpen && (
+                        <div className="titles-rank-list">
+                          {group.items.map((t) => {
+                            const isUnlocked = unlockedSet.has(t.id);
+                            const owner = takenMap.get(t.label.toLowerCase());
+                            const takenByOther = Boolean(owner && owner !== myEmail);
+                            const isEquipped = activeLabelLower === t.label.toLowerCase();
+                            const canClick = isUnlocked && !takenByOther && !isEquipped && savingTitleId !== t.id;
+
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                className={`title-pick-row ${!isUnlocked ? "is-locked" : ""} ${isEquipped ? "is-equipped" : ""}`}
+                                disabled={!canClick}
+                                onClick={() => canClick && handleEquipTitle(t.label, t.id)}
+                              >
+                                <div style={{ minWidth: 0, textAlign: "left" }}>
+                                  <div className={`title-editorial rank-${t.rank}`}>{t.label}</div>
+                                  <div className="title-pick-req">
+                                    {takenByOther ? "En uso por otro integrante" : t.reqText}
+                                  </div>
+                                </div>
+                                <span style={{ flexShrink: 0, color: "var(--ink-muted)", display: "inline-flex", alignItems: "center" }}>
+                                  {isEquipped ? (
+                                    <Check size={14} style={{ color: "var(--accent)" }} />
+                                  ) : !isUnlocked || takenByOther ? (
+                                    <Lock size={13} />
+                                  ) : savingTitleId === t.id ? (
+                                    <span className="mono" style={{ fontSize: "0.7rem" }}>...</span>
+                                  ) : (
+                                    <span style={{ fontSize: "0.72rem", fontWeight: 600, color: "var(--ink)" }}>Equipar</span>
+                                  )}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Selector compacto de asistencia (1 clic) */}
+            {onUpdateAttendance && (
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                <span className="bento-eyebrow">Tu asistencia</span>
+                <div className="pill-bar">
+                  {[
+                    { id: "confirmed", label: "Confirmado" },
+                    { id: "pending", label: "Pendiente" },
+                    { id: "declined", label: "No voy" }
+                  ].map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      className={`filter-chip ${myUser?.attendance === st.id ? "is-active" : ""}`}
+                      onClick={() => (isRestricted ? onRestrictedAttempt() : onUpdateAttendance(st.id))}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Línea compacta de viaje (mismo estilo en mayúsculas que las secciones) */}
+            <div className="summary-section" style={{ paddingTop: 12 }}>
+              <span className="summary-section-label">
+                <CarFront size={14} style={{ flexShrink: 0 }} /> {myTravelLine}
+              </span>
+            </div>
+
+            {/* TOGGLE PROTAGONISTA: Lo que llevo (minimalista + compañeros en actividad compartida) */}
+            <details className="summary-toggle">
+              <summary className="summary-toggle-head">
+                <span className="summary-section-label">
+                  <ShoppingBag size={14} /> Lo que llevo ({mySupplies.length})
+                </span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  {mySuppliesEstTotal > 0 && (
+                    <span className="mono" style={{ fontSize: "0.78rem", fontWeight: 600, color: "var(--ink-secondary)" }}>
+                      ~${mySuppliesEstTotal} MXN
+                    </span>
+                  )}
+                  <ChevronRight size={14} className="summary-toggle-chevron" />
+                </span>
+              </summary>
+
+              {mySupplies.length === 0 ? (
+                <p className="summary-empty">
+                  Todavía no eliges insumos. Entra a <strong>Plan &rarr; Qué llevar</strong> y toca «Yo lo llevo».
+                </p>
+              ) : (
+                <div className="summary-item-list">
+                  {mySupplies.map((s) => (
+                    <div key={s.id} className="summary-item-row">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="summary-item-name">{s.name}</div>
+                        <div className="summary-item-sub">
+                          {s.sourceLabel}
+                          {s.teammatesHint ? ` · También: ${s.teammatesHint}` : ""}
+                        </div>
+                      </div>
+                      <span className="summary-item-cost mono">
+                        {s.estShare > 0 ? `~$${s.estShare}` : "Equipo"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </details>
+
+            {/* TOGGLE: Mis pilares (+ color propio si está en Nivel Máximo) */}
+            {myProgress && (
+              <details className="summary-toggle">
+                <summary className="summary-toggle-head">
+                  <span className="summary-section-label">
+                    <Layers size={14} /> Mis pilares ({myProgress.pillarsDone}/4)
+                  </span>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                    <span className={`person-status-tag person-tag-${myProgress.level.key}`}>
+                      {myProgress.level.label}
+                    </span>
+                    <ChevronRight size={14} className="summary-toggle-chevron" />
+                  </span>
+                </summary>
+                <div className="bento-grid bento-grid-2" style={{ gap: 8, marginTop: 10 }}>
+                  {myProgress.pillars.map((p) => (
+                    <div key={p.key} className="pillar-detail-card">
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                        <strong style={{ fontSize: "0.82rem" }}>{p.label}</strong>
+                        <span className={`pillar-check-dot ${p.done ? `person-bg-${myProgress.level.key}` : ""}`}>
+                          {p.done && <Check size={11} strokeWidth={3} />}
+                        </span>
+                      </div>
+                      <span style={{ fontSize: "0.73rem", color: "var(--ink-muted)" }}>{p.detail}</span>
+                    </div>
+                  ))}
+                </div>
+                {myProgress.level.key === "ruby" && (
+                  <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+                    <span className="bento-eyebrow" style={{ display: "block", marginBottom: 8 }}>
+                      Nivel Máximo &middot; Tu color propio
+                    </span>
+                    <div className="swatch-grid">
+                      {EDITORIAL_SWATCHES.slice(0, 14).map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          className={`swatch-btn ${(myUser?.aura_color || "").toLowerCase() === hex.toLowerCase() ? "is-active" : ""}`}
+                          style={{ background: hex }}
+                          onClick={() =>
+                            isRestricted
+                              ? onRestrictedAttempt()
+                              : onSaveCustomTitle({ aura_color: hex })
+                          }
+                          title={hex}
+                        />
+                      ))}
+                      <label className="btn" style={{ padding: "4px 10px", fontSize: "0.74rem", gap: 6 }}>
+                        <span>Otro</span>
+                        <input
+                          type="color"
+                          value={draftAura}
+                          onChange={(e) => setDraftAura(e.target.value)}
+                          onBlur={(e) =>
+                            isRestricted
+                              ? onRestrictedAttempt()
+                              : onSaveCustomTitle({ aura_color: e.target.value })
+                          }
+                          style={{ width: 18, height: 18, border: "none", padding: 0, background: "transparent", cursor: "pointer" }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </details>
+            )}
+
+            {/* TOGGLE: A mi cargo */}
+            <details className="summary-toggle">
+              <summary className="summary-toggle-head">
+                <span className="summary-section-label">
+                  <Sparkles size={14} /> A mi cargo ({myResponsible.length})
+                </span>
+                <ChevronRight size={14} className="summary-toggle-chevron" />
+              </summary>
+              {myResponsible.length === 0 ? (
+                <p className="summary-empty">Ninguna asignada aún (toca «Yo me encargo» en cualquier tarjeta del Plan).</p>
+              ) : (
+                <div className="summary-item-list">
+                  {myResponsible.map((a) => (
+                    <div key={a.id} className="summary-item-row">
+                      <span className="summary-item-name">{a.title}</span>
+                      <span className="summary-item-cost mono">{a.approx_time}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </details>
+
+            <button type="button" className="btn btn-primary" style={{ width: "100%", padding: "10px 16px" }} onClick={handleDownloadSummary}>
+              <Download size={15} /> Descargar resumen
+            </button>
+          </div>
+        )}
+
+        {/* PESTAÑA 2: RESUMEN GLOBAL */}
+        {tab === "global" && (
+          <div className="summary-pass">
+            <div className="bento-grid bento-grid-2" style={{ gap: 10 }}>
+              <div className="summary-kpi-box">
+                <span className="bento-eyebrow">Asistentes</span>
+                <div className="bento-kpi mono" style={{ fontSize: "1.35rem", marginTop: 4 }}>
+                  {confirmedUsers}/{users.length}
+                </div>
+              </div>
+              <div className="summary-kpi-box">
+                <span className="bento-eyebrow">Asientos ocupados</span>
+                <div className="bento-kpi mono" style={{ fontSize: "1.35rem", marginTop: 4 }}>
+                  {usedSeats}/{totalSeats}
+                </div>
+              </div>
+              <div className="summary-kpi-box">
+                <span className="bento-eyebrow">Planes confirmados</span>
+                <div className="bento-kpi mono" style={{ fontSize: "1.35rem", marginTop: 4 }}>
+                  {confirmedActs.length}
+                </div>
+              </div>
+              <div className="summary-kpi-box">
+                <span className="bento-eyebrow">Estimado / persona</span>
+                <div className="bento-kpi mono" style={{ fontSize: "1.35rem", marginTop: 4 }}>
+                  ${Math.round(settlement.estimated_per_person_mxn || 0)}
+                </div>
+              </div>
+            </div>
+
+            <div className="summary-section">
+              <div className="summary-section-head">
+                <span className="summary-section-label">Plan confirmado ({confirmedActs.length})</span>
+              </div>
+              {confirmedActs.length === 0 ? (
+                <p className="summary-empty">
+                  Aún no hay actividades confirmadas por quórum. Voten en <strong>Plan</strong>.
+                </p>
+              ) : (
+                <div className="summary-item-list">
+                  {confirmedActs.map((a) => (
+                    <div key={a.id} className="summary-item-row">
+                      <div style={{ minWidth: 0 }}>
+                        <div className="summary-item-name">{a.title}</div>
+                        {a.responsible_name && (
+                          <div className="summary-item-sub">Encargado: {a.responsible_name}</div>
+                        )}
+                      </div>
+                      <span className="summary-item-cost mono">{a.approx_time}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: "100%", padding: "10px 16px" }}
+              onClick={handleDownloadGroupSummary}
+            >
+              <Download size={15} /> Descargar resumen del grupo
+            </button>
+          </div>
+        )}
+
+        {/* PESTAÑA 3: ADMIN (solo visible para Organizador) */}
+        {tab === "admin" && isAdmin && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div>
+              <span className="bento-eyebrow">Control Admin &middot; Roles dinámicos</span>
+              <p style={{ margin: "4px 0 0", fontSize: "0.78rem", color: "var(--ink-muted)" }}>
+                Cambia permisos en 1 clic sin redesplegar (ej. reactivar a miembro tras disculpa y reparación).
+              </p>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 240, overflowY: "auto" }}>
+              {users
+                .filter((u) => u.role !== "admin")
+                .map((u) => {
+                  const isRest = u.role === "restricted_voter";
+                  return (
+                    <div key={u.email} className="supply-row" style={{ padding: "8px 12px" }}>
+                      <div style={{ minWidth: 0, flex: 1, overflowWrap: "anywhere" }}>
+                        <div style={{ fontSize: "0.84rem", fontWeight: 600 }}>{u.name}</div>
+                        <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)" }}>
+                          {u.email} &middot; <span className="mono">{u.role}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn ${isRest ? "btn-primary" : ""}`}
+                        style={{ padding: "5px 10px", fontSize: "0.74rem", flexShrink: 0 }}
+                        onClick={() =>
+                          onAdminChangeRole(
+                            u.email,
+                            isRest ? "member" : "restricted_voter",
+                            isRest ? "Reactivado por Admin" : "Restringido por Admin"
+                          )
+                        }
+                      >
+                        {isRest ? (
+                          <>
+                            <ShieldCheck size={13} /> Activar miembro
+                          </>
+                        ) : (
+                          <>
+                            <ShieldAlert size={13} /> Solo voto
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+
+            <details
+              className="sub-disclosure"
+              onToggle={(e) => {
+                if (e.currentTarget.open) handleLoadAudit();
+              }}
+            >
+              <summary>Bitácora de auditoría (audit_log)</summary>
+              <div style={{ marginTop: 8, maxHeight: 170, overflowY: "auto", fontSize: "0.74rem" }}>
+                {loadingAudit ? (
+                  <span>Cargando...</span>
+                ) : auditEntries.length === 0 ? (
+                  <span style={{ color: "var(--ink-muted)" }}>Sin eventos registrados aún.</span>
+                ) : (
+                  auditEntries.slice(0, 20).map((e) => (
+                    <div key={e.id} style={{ padding: "4px 0", borderBottom: "1px solid var(--border)" }}>
+                      <span className="mono">{e.allowed ? "OK" : "403"}</span> &middot; <strong>{e.actor_email}</strong> &middot;{" "}
+                      {e.action} ({e.target_id})
+                    </div>
+                  ))
+                )}
+              </div>
+            </details>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

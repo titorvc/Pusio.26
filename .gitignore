@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+
+# Secrets & local data
+.env
+.env.local
+*.db
+data/backups/
+.DS_Store
+backend/.local_state.json
+backend/.local_state.json.tmp
