@@ -833,7 +833,13 @@ class PostgresRepository:
         import psycopg
         from psycopg.rows import dict_row
 
-        return psycopg.connect(self.database_url, row_factory=dict_row, autocommit=autocommit)
+        return psycopg.connect(
+            self.database_url,
+            row_factory=dict_row,
+            autocommit=autocommit,
+            prepare_threshold=None,
+            connect_timeout=8,
+        )
 
     def ping(self) -> bool:
         with self._connect() as conn, conn.cursor() as cur:

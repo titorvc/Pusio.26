@@ -77,6 +77,7 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         try:
             db_ok = bool(_get_repo().ping())
         except Exception as exc:
+            print(f"[HEALTH_503] {type(exc).__name__}: {exc}", flush=True)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=f"DB no disponible: {exc}",
