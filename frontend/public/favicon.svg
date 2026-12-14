@@ -1,16 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <rect x="2" y="2" width="60" height="60" rx="16" fill="#111827"/>
-  <!-- Palmera minimalista (acento Chelem) -->
-  <g stroke="#34D399" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M17.5 49.5 Q18.5 34.5 23 21"/>
-    <path d="M23 21 Q14.5 16.5 10.5 22.5"/>
-    <path d="M23 21 Q15 24.5 12 31.5"/>
-    <path d="M23 21 Q31.5 14 38.5 19.5"/>
-    <path d="M23 21 Q32.5 21.5 37.5 28"/>
-  </g>
-  <!-- Número 26 geométrico -->
-  <g stroke="#FAFAFA" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M31.8 39.2 C31.8 36.4 34 35 36.6 35 C39.3 35 41.2 36.6 41.2 39 C41.2 41.1 39.6 42.6 37.3 44.5 L31.6 49.5 H41.6"/>
-    <path d="M54.6 37.3 C53.7 35.8 52.3 35 50.5 35 C47.5 35 45.8 37.7 45.8 42.3 C45.8 47.2 47.7 49.8 50.8 49.8 C53.6 49.8 55.4 47.8 55.4 45.2 C55.4 42.6 53.6 40.8 50.9 40.8 C48.7 40.8 47 42 46.1 43.7"/>
+  <!-- Tronco blanco minimalista -->
+  <path d="M29 53 Q29.5 38 33 25" stroke="#FAFAFA" stroke-width="4.2" stroke-linecap="round"/>
+  <!-- 5 hojas con la paleta Edición Joya de Pusio.26 -->
+  <g stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M33 25 Q21 26 14 35" stroke="#818CF8"/>
+    <path d="M33 25 Q20 16 13 22" stroke="#34D399"/>
+    <path d="M33 25 Q31 15 35 11" stroke="#FACC15"/>
+    <path d="M33 25 Q45 16 52 22" stroke="#FB923C"/>
+    <path d="M33 25 Q45 26 51 35" stroke="#FB7185"/>
   </g>
 </svg>
