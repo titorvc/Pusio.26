@@ -1,22 +1,27 @@
 import React, { useEffect } from "react";
-import { X, ThumbsUp, CheckCircle2, CarFront } from "lucide-react";
+import { X, Users, ThumbsUp, CarFront, UserCheck } from "lucide-react";
 import { useBodyScrollLock } from "../lib/useBodyScrollLock";
 
 const GUIDE_ITEMS = [
   {
-    icon: ThumbsUp,
-    title: "Vota lo que sí quieres hacer o comer",
-    body: "Con 5 votos a favor se confirma automáticamente y con 5 en contra se descarta."
+    icon: Users,
+    title: "1. Confirma tu asistencia (El Grupo)",
+    body: "Confirma si vas, revisa quiénes asisten y personaliza o postula tu avatar Pus.io."
   },
   {
-    icon: CheckCircle2,
-    title: "Anota qué llevas o de qué te encargas",
-    body: "Toca una tarjeta confirmada para elegir insumos o poner «Yo me encargo»."
+    icon: ThumbsUp,
+    title: "2. Vota el plan y elige insumos (Plan)",
+    body: "Con 5 votos netos a favor una idea se confirma. Toca cualquier actividad para ver detalles o marcar «Yo lo llevo»."
   },
   {
     icon: CarFront,
-    title: "Aparta tu coche y revisa tu resumen",
-    body: "Organiza tu lugar en Logística y toca tu nombre arriba para ver tu resumen."
+    title: "3. Aparta coche y registra gastos (Logística)",
+    body: "Súbete a un coche de salida desde Mérida o registra tus compras para que Splitwise divida la cuenta."
+  },
+  {
+    icon: UserCheck,
+    title: "4. Revisa y comparte tu pase (Tu nombre arriba)",
+    body: "Toca tu nombre en la barra superior para ver qué llevas, elegir título y descargar tu resumen en imagen."
   }
 ];
 
@@ -67,7 +72,7 @@ export default function WelcomeModal({ open, onClose }) {
         </div>
 
         <button type="button" className="btn btn-primary welcome-cta" onClick={onClose}>
-          Entendido, ir al plan
+          Entendido, empezar a organizar
         </button>
       </div>
     </div>

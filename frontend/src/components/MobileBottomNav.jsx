@@ -15,6 +15,7 @@ export default function MobileBottomNav({ activeTab, onSelectTab }) {
           key={id}
           type="button"
           className={`mobile-nav-btn ${activeTab === id ? "is-active" : ""}`}
+          aria-current={activeTab === id ? "page" : undefined}
           onClick={() => onSelectTab(id)}
         >
           <Icon size={19} strokeWidth={2} />

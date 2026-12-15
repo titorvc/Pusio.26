@@ -76,7 +76,7 @@ class UpsertCarRequest(BaseModel):
 
 class CreateExpenseRequest(BaseModel):
     title: str = Field(..., min_length=2, max_length=100)
-    amount_mxn: float = Field(..., gt=0, le=100000)
+    amount_mxn: float = Field(..., ge=0.01, le=100000)
     expense_type: ExpenseType = "community"
     category: str = Field(default="basics", max_length=40)
     linked_supply_id: int | None = None

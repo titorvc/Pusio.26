@@ -1,8 +1,19 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { normalizeRobotConfig, darkenHex } from "../lib/bottts";
 
-export default function RobotAvatar({ config, seed = "pusio", size = 84 }) {
-  const c = normalizeRobotConfig(config, seed);
+function areRobotPropsEqual(prev, next) {
+  if (prev.size !== next.size || prev.seed !== next.seed) return false;
+  if (prev.config === next.config) return true;
+  if (!prev.config || !next.config) return false;
+  try {
+    return JSON.stringify(prev.config) === JSON.stringify(next.config);
+  } catch {
+    return false;
+  }
+}
+
+const RobotAvatar = React.memo(function RobotAvatar({ config, seed = "pusio", size = 84 }) {
+  const c = useMemo(() => normalizeRobotConfig(config, seed), [config, seed]);
   const { bg, face, eyes, mouth, top, sides, accessory: acc } = c;
   const faceShade = darkenHex(face.pri, 0.8);
 
@@ -815,4 +826,6 @@ export default function RobotAvatar({ config, seed = "pusio", size = 84 }) {
       </svg>
     </div>
   );
-}
+}, areRobotPropsEqual);
+
+export default RobotAvatar;

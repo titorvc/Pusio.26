@@ -8,6 +8,13 @@ const NAV_ITEMS = [
   { id: "group", label: "El Grupo" }
 ];
 
+const ATTENDANCE_LABELS = {
+  confirmed: "Confirmado",
+  pending: "Pendiente",
+  declined: "No voy",
+  seen: "Visto"
+};
+
 export default function TopBar({
   activeTab,
   onSelectTab,
@@ -15,12 +22,20 @@ export default function TopBar({
   theme,
   onToggleTheme,
   me,
+  attendance = "pending",
   onOpenHelp,
   onOpenProfile,
   onSignOut
 }) {
   const days = getDaysToChelem();
   const initial = (me && me.name ? me.name[0] : "P").toUpperCase();
+  const statusClass =
+    attendance === "confirmed"
+      ? "is-confirmed"
+      : attendance === "declined"
+      ? "is-declined"
+      : "is-pending";
+  const statusLabel = ATTENDANCE_LABELS[attendance] || "Pendiente";
 
   return (
     <header className="topbar">
@@ -50,6 +65,7 @@ export default function TopBar({
             key={item.id}
             type="button"
             className={`desktop-nav-btn ${activeTab === item.id ? "is-active" : ""}`}
+            aria-current={activeTab === item.id ? "page" : undefined}
             onClick={() => onSelectTab(item.id)}
           >
             {item.label}
@@ -62,7 +78,7 @@ export default function TopBar({
           type="button"
           className="icon-btn"
           onClick={onOpenHelp}
-          title="Cómo funciona la página"
+          title="Cómo funciona Pusio.26"
           aria-label="Abrir guía rápida"
         >
           <HelpCircle size={16} />
@@ -82,10 +98,15 @@ export default function TopBar({
           type="button"
           className="avatar-pill-btn"
           onClick={onOpenProfile}
-          title="Mi perfil, títulos y resumen"
+          title={`Abrir mi pase personal, asistencia (${statusLabel}) y resumen`}
+          aria-label={`Abrir mi pase personal y resumen (${me?.name || "Perfil"}, asistencia: ${statusLabel})`}
         >
-          <span className="avatar-circle">{initial}</span>
+          <span className="avatar-circle">
+            {initial}
+            <span className={`avatar-status-dot ${statusClass}`} aria-hidden="true" />
+          </span>
           <span className="avatar-pill-name">{me?.name || "Perfil"}</span>
+          <span className="avatar-pill-cue">Mi pase</span>
         </button>
 
         <button

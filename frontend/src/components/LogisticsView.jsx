@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { CarFront, MapPin, Copy, Check, Trash2, Plus, X, ArrowRight } from "lucide-react";
 import ConfirmModal from "./ConfirmModal";
 import { useBodyScrollLock } from "../lib/useBodyScrollLock";
@@ -10,6 +10,13 @@ function chromaticTierFromPct(pct) {
   if (pct < 75) return "indigo";
   if (pct < 100) return "gold";
   return "ruby";
+}
+
+function formatShortDate(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("es-MX", { day: "numeric", month: "short" });
 }
 
 function ExpenseModal({ open, onClose, onSubmit }) {
@@ -33,8 +40,9 @@ function ExpenseModal({ open, onClose, onSubmit }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (busy) return;
     const amt = Number(amount);
-    if (!title.trim() || !Number.isFinite(amt) || amt <= 0) return;
+    if (!title.trim() || !Number.isFinite(amt) || amt <= 0 || amt > 100000) return;
     setBusy(true);
     try {
       const ok = await onSubmit({
@@ -55,12 +63,20 @@ function ExpenseModal({ open, onClose, onSubmit }) {
   }
 
   return (
-    <div className="overlay-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
+    <div
+      className="overlay-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="expense-modal-title"
+      onClick={onClose}
+    >
       <form className="modal-panel" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()} onSubmit={handleSubmit}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
           <div>
             <span className="bento-eyebrow">Nuevo registro</span>
-            <h3 style={{ margin: "2px 0 0", fontSize: "1.12rem" }}>Registrar gasto</h3>
+            <h3 id="expense-modal-title" style={{ margin: "2px 0 0", fontSize: "1.12rem" }}>
+              Registrar gasto
+            </h3>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Cerrar">
             <X size={16} />
@@ -68,8 +84,9 @@ function ExpenseModal({ open, onClose, onSubmit }) {
         </div>
 
         <div className="field-group">
-          <label className="field-label">Concepto</label>
+          <label className="field-label" htmlFor="expense-title">Concepto</label>
           <input
+            id="expense-title"
             className="input"
             placeholder="Ej. Carne asada, hielo, refrescos..."
             value={title}
@@ -83,12 +100,13 @@ function ExpenseModal({ open, onClose, onSubmit }) {
 
         <div className="bento-grid bento-grid-2" style={{ gap: 10 }}>
           <div className="field-group">
-            <label className="field-label">Monto ($ MXN)</label>
+            <label className="field-label" htmlFor="expense-amount">Monto ($ MXN)</label>
             <input
+              id="expense-amount"
               type="number"
-              min={1}
+              min={0.01}
               max={100000}
-              step="1"
+              step="0.01"
               className="input mono"
               placeholder="350"
               value={amount}
@@ -97,18 +115,21 @@ function ExpenseModal({ open, onClose, onSubmit }) {
             />
           </div>
           <div className="field-group">
-            <label className="field-label">Tipo</label>
-            <select className="select" value={expType} onChange={(e) => setExpType(e.target.value)}>
+            <label className="field-label" htmlFor="expense-type">Tipo</label>
+            <select id="expense-type" className="select" value={expType} onChange={(e) => setExpType(e.target.value)}>
               <option value="community">Comunitario (divide cuota)</option>
               <option value="personal">Personal</option>
             </select>
+            <span className="field-hint">
+              Comunitario se divide entre todos; Personal es solo para tu registro.
+            </span>
           </div>
         </div>
 
         <div className="bento-grid bento-grid-2" style={{ gap: 10 }}>
           <div className="field-group">
-            <label className="field-label">Categoría</label>
-            <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <label className="field-label" htmlFor="expense-category">Categoría</label>
+            <select id="expense-category" className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
               <option value="food">Comida</option>
               <option value="drinks">Bebidas</option>
               <option value="basics">Básicos</option>
@@ -116,13 +137,14 @@ function ExpenseModal({ open, onClose, onSubmit }) {
             </select>
           </div>
           <div className="field-group">
-            <label className="field-label">Nota (opcional)</label>
+            <label className="field-label" htmlFor="expense-notes">Nota (opcional)</label>
             <input
+              id="expense-notes"
               className="input"
               placeholder="Ej. Costco"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              maxLength={100}
+              maxLength={120}
             />
           </div>
         </div>
@@ -149,7 +171,7 @@ export default function LogisticsView({
 }) {
   const [mobileSub, setMobileSub] = useState("cars"); // 'cars' | 'expenses'
   const [carModel, setCarModel] = useState("");
-  const [carSeats, setCarSeats] = useState(4);
+  const [carSeats, setCarSeats] = useState("4");
   const [carZone, setCarZone] = useState("Mérida");
   const [carTime, setCarTime] = useState("10:30");
   const [carNotes, setCarNotes] = useState("");
@@ -157,6 +179,8 @@ export default function LogisticsView({
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [confirmExpense, setConfirmExpense] = useState(null);
+  const carFormDirtyRef = useRef(false);
+  const lastSyncedCarIdRef = useRef(null);
 
   const me = bootstrap.me;
   const myEmail = (me?.email || "").toLowerCase();
@@ -169,14 +193,22 @@ export default function LogisticsView({
     [cars, myEmail]
   );
 
+  const syncCarForm = useCallback((car) => {
+    if (!car) return;
+    lastSyncedCarIdRef.current = car.id;
+    carFormDirtyRef.current = false;
+    setCarModel(car.vehicle_name || "");
+    setCarSeats(String(Number(car.seats) || 4));
+    setCarZone(car.departure_zone || "Mérida");
+    setCarTime(/^\d{2}:\d{2}$/.test(car.departure_time || "") ? car.departure_time : "10:30");
+    setCarNotes(car.notes || "");
+  }, []);
+
   useEffect(() => {
     if (!myCar) return;
-    setCarModel(myCar.vehicle_name || "");
-    setCarSeats(Number(myCar.seats) || 4);
-    setCarZone(myCar.departure_zone || "Mérida");
-    setCarTime(/^\d{2}:\d{2}$/.test(myCar.departure_time || "") ? myCar.departure_time : "10:30");
-    setCarNotes(myCar.notes || "");
-  }, [myCar]);
+    if (carFormDirtyRef.current && lastSyncedCarIdRef.current === myCar.id) return;
+    syncCarForm(myCar);
+  }, [myCar, syncCarForm]);
 
   const expenses = bootstrap.expenses || [];
   const settlement = bootstrap.settlement || {
@@ -197,9 +229,15 @@ export default function LogisticsView({
   const seatStats = useMemo(() => {
     const totalSeats = cars.reduce((acc, c) => acc + (Number(c.seats) || 0), 0);
     const takenSeats = cars.reduce((acc, c) => acc + (c.passengers || []).length, 0);
+    const freeSeats = Math.max(0, totalSeats - takenSeats);
     const pct = totalSeats > 0 ? Math.min(100, Math.round((takenSeats / totalSeats) * 100)) : 0;
-    return { totalSeats, takenSeats, pct, tier: chromaticTierFromPct(pct) };
+    return { totalSeats, takenSeats, freeSeats, pct, tier: chromaticTierFromPct(pct) };
   }, [cars]);
+
+  const passengerCar = useMemo(
+    () => cars.find((c) => (c.passengers || []).some((p) => (p.email || "").toLowerCase() === myEmail)) || null,
+    [cars, myEmail]
+  );
 
   const userByEmail = useMemo(() => {
     const m = new Map();
@@ -216,13 +254,27 @@ export default function LogisticsView({
     }
     setSavingCar(true);
     try {
-      await onUpsertCar({
-        seats: Number(carSeats) || 4,
+      const parsedSeats = Math.max(1, Math.min(10, Number(carSeats) || Number(myCar?.seats) || 4));
+      const ok = await onUpsertCar({
+        seats: parsedSeats,
         vehicle_name: carModel.trim() || myCar?.vehicle_name || "Auto",
         departure_zone: carZone.trim() || myCar?.departure_zone || "Por confirmar",
         departure_time: carTime.trim() || myCar?.departure_time || "Por confirmar",
         notes: carNotes.trim()
       });
+      if (ok) {
+        carFormDirtyRef.current = false;
+        if (typeof ok === "object" && ok.id) {
+          syncCarForm(ok);
+        } else {
+          lastSyncedCarIdRef.current = null;
+          setCarModel((v) => v.trim() || myCar?.vehicle_name || "Auto");
+          setCarSeats(String(parsedSeats));
+          setCarZone((v) => v.trim() || myCar?.departure_zone || "Por confirmar");
+          setCarTime((v) => v.trim() || myCar?.departure_time || "Por confirmar");
+          setCarNotes((v) => v.trim());
+        }
+      }
     } finally {
       setSavingCar(false);
     }
@@ -275,12 +327,44 @@ export default function LogisticsView({
   const balanceColor =
     netAmt > 0 ? "var(--prog-green)" : netAmt < 0 ? "var(--prog-ruby)" : "var(--ink)";
 
+  const carsNextStep = myCar
+    ? `Conduces tu ${myCar.vehicle_name || "Auto"} (${(myCar.passengers || []).length}/${myCar.seats} lugares ocupados).`
+    : passengerCar
+    ? `Tienes asiento con ${passengerCar.driver_name} (${passengerCar.departure_zone || "Por confirmar"} · ${passengerCar.departure_time || "Por confirmar"}).`
+    : "Siguiente paso: elige un coche con cupo libre o registra el tuyo abajo.";
+
   return (
     <section>
+      <div className="section-intro">
+        <span className="bento-eyebrow">
+          {mobileSub === "cars" ? "Caravana Mérida → Chelem" : "Cuentas claras · Splitwise"}
+        </span>
+        <h2 className="section-title">
+          {mobileSub === "cars" ? "Coches y lugares" : "Gastos y liquidación"}
+        </h2>
+        <p className="section-subtitle">
+          {mobileSub === "cars"
+            ? "Organiza quién maneja y en qué coche viajas. Si tienes auto disponible, regístralo abajo."
+            : "Registra tus tickets de compra para dividir el gasto real entre los asistentes."}
+        </p>
+      </div>
+
+      <div className={`next-step-strip ${mobileSub === "cars" && (myCar || passengerCar) ? "is-done" : ""}`}>
+        {mobileSub === "cars" ? (
+          <span>{carsNextStep}</span>
+        ) : (
+          <span>
+            Balance actual: <strong className="mono">{balanceHeadline}</strong>. Cuando compres insumos para el grupo, súbelos en «+ Registrar gasto».
+          </span>
+        )}
+      </div>
+
       <div className="view-header-row">
         <div className="segmented" role="tablist" aria-label="Subvistas de Logística">
           <button
             type="button"
+            role="tab"
+            aria-selected={mobileSub === "cars"}
             className={`segmented-btn ${mobileSub === "cars" ? "is-active" : ""}`}
             onClick={() => setMobileSub("cars")}
           >
@@ -288,6 +372,8 @@ export default function LogisticsView({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={mobileSub === "expenses"}
             className={`segmented-btn ${mobileSub === "expenses" ? "is-active" : ""}`}
             onClick={() => setMobileSub("expenses")}
           >
@@ -296,13 +382,15 @@ export default function LogisticsView({
         </div>
 
         {mobileSub === "cars" ? (
-          <div style={{ display: "flex", gap: 6 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+            <span className="helper-text" style={{ marginRight: 2 }}>Ruta a Chelem:</span>
             <a
               href="https://www.google.com/maps/dir/?api=1&destination=21.2694,-89.7442&travelmode=driving"
               target="_blank"
               rel="noopener noreferrer"
-              className="btn"
-              style={{ padding: "7px 12px", fontSize: "0.78rem", textDecoration: "none" }}
+              className="btn btn-sm"
+              style={{ textDecoration: "none" }}
+              aria-label="Abrir ruta a Chelem en Google Maps"
             >
               <MapPin size={14} /> Maps
             </a>
@@ -310,8 +398,9 @@ export default function LogisticsView({
               href="https://waze.com/ul?ll=21.2694,-89.7442&navigate=yes"
               target="_blank"
               rel="noopener noreferrer"
-              className="btn"
-              style={{ padding: "7px 12px", fontSize: "0.78rem", textDecoration: "none" }}
+              className="btn btn-sm"
+              style={{ textDecoration: "none" }}
+              aria-label="Abrir ruta a Chelem en Waze"
             >
               Waze
             </a>
@@ -331,10 +420,18 @@ export default function LogisticsView({
         <div className="bento-grid" style={{ gap: 16 }}>
           {/* Barra compacta de ocupación */}
           <div className="bento-card" style={{ padding: 16 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.8rem", color: "var(--ink-secondary)", marginBottom: 8 }}>
-              <span className="bento-eyebrow">Caravana Mérida &rarr; Chelem &middot; Ocupación de asientos</span>
-              <span className="mono" style={{ fontWeight: 700, color: "var(--ink)" }}>
-                {seatStats.takenSeats}/{seatStats.totalSeats}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: "4px 12px", fontSize: "0.82rem", color: "var(--ink-secondary)", marginBottom: 8 }}>
+              <div>
+                <span className="bento-eyebrow" style={{ display: "block" }}>Ocupación total de la caravana</span>
+                <span>
+                  <strong className="mono" style={{ color: "var(--ink)" }}>
+                    {seatStats.takenSeats} de {seatStats.totalSeats} asientos ocupados
+                  </strong>{" "}
+                  ({cars.length} {cars.length === 1 ? "coche" : "coches"})
+                </span>
+              </div>
+              <span className="mono" style={{ fontWeight: 700, fontSize: "0.78rem", color: "var(--ink)" }}>
+                {seatStats.freeSeats} {seatStats.freeSeats === 1 ? "libre" : "libres"}
               </span>
             </div>
             <div className="chromatic-track">
@@ -344,8 +441,14 @@ export default function LogisticsView({
 
           {/* Grid simétrico 2x2 de coches */}
           {cars.length === 0 ? (
-            <div className="bento-card" style={{ color: "var(--ink-muted)", fontSize: "0.86rem" }}>
-              Aún no hay coches registrados.
+            <div className="empty-state-card">
+              <span className="bento-eyebrow">Caravana vacía</span>
+              <div style={{ fontWeight: 700, fontSize: "1rem", color: "var(--ink)" }}>
+                Aún no hay coches registrados
+              </div>
+              <p className="helper-text">
+                Si sales en auto desde Mérida, registra tus lugares disponibles abajo para que el grupo se organice.
+              </p>
             </div>
           ) : (
             <div className="bento-grid bento-grid-2" style={{ alignItems: "stretch" }}>
@@ -356,16 +459,22 @@ export default function LogisticsView({
                 const freeSeats = Math.max(0, (car.seats || 0) - passengers.length);
                 const carPct = car.seats > 0 ? Math.min(100, Math.round((passengers.length / car.seats) * 100)) : 0;
                 const carTier = chromaticTierFromPct(carPct);
+                const blockedByOwnCar = Boolean(myCar) && !isDriver;
+                const isFullForNew = !isPassenger && freeSeats === 0;
 
                 return (
                   <article key={car.id} className="bento-card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 12, padding: 18 }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
                       <div style={{ display: "flex", alignItems: "flex-start", gap: 9, minWidth: 0 }}>
                         <CarFront size={16} style={{ marginTop: 2, flexShrink: 0 }} />
-                        <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
-                          <div style={{ fontWeight: 700, fontSize: "0.94rem" }}>
-                            {car.driver_name} &middot;{" "}
-                            <span style={{ fontWeight: 500, color: "var(--ink-secondary)" }}>{car.vehicle_name || "Auto"}</span>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                            <span style={{ fontWeight: 700, fontSize: "0.94rem", overflowWrap: "anywhere" }}>
+                              {car.driver_name} &middot;{" "}
+                              <span style={{ fontWeight: 500, color: "var(--ink-secondary)" }}>{car.vehicle_name || "Auto"}</span>
+                            </span>
+                            {isDriver && <span className="status-badge is-driver">Tu coche</span>}
+                            {!isDriver && isPassenger && <span className="status-badge is-confirmed">Tu asiento</span>}
                           </div>
                           <div style={{ fontSize: "0.76rem", color: "var(--ink-muted)" }}>
                             Salida: <strong>{car.departure_zone || "Por confirmar"}</strong> &middot; Hora:{" "}
@@ -375,19 +484,41 @@ export default function LogisticsView({
                             <span className="mono">{passengers.length}</span> ocupados &middot;{" "}
                             <span className="mono">{freeSeats}</span> libres
                           </div>
+                          {car.notes && car.notes.trim() && (
+                            <div style={{ fontSize: "0.75rem", color: "var(--ink-secondary)", overflowWrap: "anywhere" }}>
+                              Nota: {car.notes}
+                            </div>
+                          )}
                         </div>
                       </div>
 
-                      {!isDriver && (
-                        <button
-                          type="button"
-                          className={`btn ${isPassenger ? "btn-accent" : ""}`}
-                          style={{ padding: "6px 12px", fontSize: "0.78rem", flexShrink: 0 }}
-                          disabled={!isPassenger && freeSeats === 0}
-                          onClick={() => (isRestricted ? onRestrictedAttempt() : onToggleCarPassenger(car.id))}
-                        >
-                          {isPassenger ? "Bajarme" : freeSeats === 0 ? "Lleno" : "Subirme"}
-                        </button>
+                      {isDriver ? (
+                        <span className="helper-text" style={{ textAlign: "right", flexShrink: 0, maxWidth: 130 }}>
+                          Eres conductor · Edita tu coche abajo
+                        </span>
+                      ) : (
+                        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${isPassenger ? "btn-accent" : ""}`}
+                            disabled={isFullForNew || Boolean(myCar)}
+                            title={
+                              blockedByOwnCar
+                                ? "Ya conduces tu propio coche"
+                                : isFullForNew
+                                ? "Este coche ya no tiene lugares libres"
+                                : undefined
+                            }
+                            onClick={() => (isRestricted ? onRestrictedAttempt() : onToggleCarPassenger(car.id))}
+                          >
+                            {isPassenger ? "Bajarme" : freeSeats === 0 ? "Lleno" : "Subirme"}
+                          </button>
+                          {blockedByOwnCar && (
+                            <span className="field-hint" style={{ textAlign: "right" }}>
+                              Ya conduces tu propio coche
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -413,43 +544,109 @@ export default function LogisticsView({
             </div>
           )}
 
-          <details className="sub-disclosure">
+          <details
+            className="sub-disclosure"
+            onToggle={(e) => {
+              if (!e.currentTarget.open) {
+                carFormDirtyRef.current = false;
+                if (myCar) {
+                  syncCarForm(myCar);
+                } else {
+                  setCarModel("");
+                  setCarSeats("4");
+                  setCarZone("Mérida");
+                  setCarTime("10:30");
+                  setCarNotes("");
+                }
+              }
+            }}
+          >
             <summary>Ofrecer o actualizar mi coche</summary>
-            <form onSubmit={handleCarSubmit} style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
-              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 100px", gap: 8 }}>
-                <input
-                  className="input"
-                  placeholder="Vehículo (ej. Civic, Dayana, Kwid...)"
-                  value={carModel}
-                  onChange={(e) => setCarModel(e.target.value)}
-                />
-                <input
-                  type="number"
-                  min={1}
-                  max={10}
-                  className="input mono"
-                  value={carSeats}
-                  onChange={(e) => setCarSeats(Number(e.target.value))}
-                  title="Asientos para pasajeros"
-                />
+            <p className="helper-text" style={{ marginTop: 6 }}>
+              Configura vehículo, asientos, punto de salida y notas.
+            </p>
+            <form onSubmit={handleCarSubmit} style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(135px, 165px)", gap: 8 }}>
+                <div className="field-group">
+                  <label className="field-label" htmlFor="car-model-input">Vehículo</label>
+                  <input
+                    id="car-model-input"
+                    className="input"
+                    placeholder="Ej. Civic, Dayana, Kwid..."
+                    value={carModel}
+                    onChange={(e) => {
+                      carFormDirtyRef.current = true;
+                      setCarModel(e.target.value);
+                    }}
+                    maxLength={60}
+                  />
+                </div>
+                <div className="field-group">
+                  <label className="field-label" htmlFor="car-seats-input">Asientos para pasajeros</label>
+                  <input
+                    id="car-seats-input"
+                    type="number"
+                    min={1}
+                    max={10}
+                    className="input mono"
+                    value={carSeats}
+                    onChange={(e) => {
+                      carFormDirtyRef.current = true;
+                      setCarSeats(e.target.value);
+                    }}
+                    onBlur={() => {
+                      if (carSeats === "" || !Number.isFinite(Number(carSeats))) {
+                        setCarSeats(String(Number(myCar?.seats) || 4));
+                      }
+                    }}
+                  />
+                </div>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 120px", gap: 8 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(120px, 140px)", gap: 8 }}>
+                <div className="field-group">
+                  <label className="field-label" htmlFor="car-zone-input">Zona de salida</label>
+                  <input
+                    id="car-zone-input"
+                    className="input"
+                    placeholder="Ej. Altabrisa, Caucel..."
+                    value={carZone}
+                    onChange={(e) => {
+                      carFormDirtyRef.current = true;
+                      setCarZone(e.target.value);
+                    }}
+                    maxLength={80}
+                  />
+                </div>
+                <div className="field-group">
+                  <label className="field-label" htmlFor="car-time-input">Hora de salida</label>
+                  <input
+                    id="car-time-input"
+                    type="time"
+                    className="input mono"
+                    value={carTime}
+                    onChange={(e) => {
+                      carFormDirtyRef.current = true;
+                      setCarTime(e.target.value);
+                    }}
+                  />
+                </div>
+              </div>
+              <div className="field-group">
+                <label className="field-label" htmlFor="car-notes-input">Notas o punto de encuentro</label>
                 <input
+                  id="car-notes-input"
                   className="input"
-                  placeholder="Zona de salida (ej. Altabrisa, Caucel...)"
-                  value={carZone}
-                  onChange={(e) => setCarZone(e.target.value)}
-                />
-                <input
-                  type="time"
-                  className="input mono"
-                  value={carTime}
-                  onChange={(e) => setCarTime(e.target.value)}
-                  title="Hora de salida"
+                  placeholder="Ej. Salgo desde Starbucks Altabrisa, caben hieleras"
+                  value={carNotes}
+                  onChange={(e) => {
+                    carFormDirtyRef.current = true;
+                    setCarNotes(e.target.value);
+                  }}
+                  maxLength={200}
                 />
               </div>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginTop: 2 }}>
-                <span style={{ fontSize: "0.74rem", color: "var(--ink-muted)" }}>
+                <span className="helper-text">
                   Conductor VIP: exento de gasolina del trayecto y voto de oro en desempates.
                 </span>
                 <button type="submit" className="btn btn-primary" disabled={savingCar}>
@@ -468,6 +665,13 @@ export default function LogisticsView({
               <span className="bento-eyebrow">Tu balance actual</span>
               <div className="bento-kpi mono" style={{ marginTop: 4, color: balanceColor }}>
                 {balanceHeadline}
+              </div>
+              <p className="helper-text" style={{ marginTop: 4 }}>
+                Calculado con los gastos reales comunitarios
+              </p>
+              <div style={{ fontSize: "0.78rem", color: "var(--ink-secondary)", marginTop: 6 }}>
+                Pagaste <strong className="mono">${Math.round(myBalance.paid_mxn || 0)}</strong> &middot; Cuota real{" "}
+                <strong className="mono">${Math.round(myBalance.fair_share_mxn || 0)}</strong>
               </div>
               {(myBalance.claimed_estimated_mxn || 0) > 0 && (
                 <div style={{ fontSize: "0.78rem", color: "var(--ink-secondary)", marginTop: 4 }}>
@@ -489,15 +693,23 @@ export default function LogisticsView({
                   </strong>
                 </div>
               </div>
+              <p className="field-hint" style={{ marginTop: 8 }}>
+                Estimado: proyección de insumos aprobados. Real: tickets ya registrados.
+              </p>
             </div>
 
             <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                <span className="bento-eyebrow">Quién le paga a quién</span>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, marginBottom: 10 }}>
+                <div>
+                  <span className="bento-eyebrow">Quién le paga a quién</span>
+                  <p className="helper-text" style={{ marginTop: 2 }}>
+                    Transferencias mínimas sugeridas para quedar a mano
+                  </p>
+                </div>
                 <button
                   type="button"
-                  className="btn"
-                  style={{ padding: "5px 10px", fontSize: "0.75rem" }}
+                  className="btn btn-sm"
+                  style={{ flexShrink: 0 }}
                   onClick={handleCopySettlement}
                 >
                   {copied ? <Check size={13} /> : <Copy size={13} />}
@@ -575,7 +787,23 @@ export default function LogisticsView({
               </div>
             </details>
 
-            <details className="sub-disclosure">
+            <details
+            className="sub-disclosure"
+            onToggle={(e) => {
+              if (!e.currentTarget.open) {
+                carFormDirtyRef.current = false;
+                if (myCar) {
+                  syncCarForm(myCar);
+                } else {
+                  setCarModel("");
+                  setCarSeats("4");
+                  setCarZone("Mérida");
+                  setCarTime("10:30");
+                  setCarNotes("");
+                }
+              }
+            }}
+          >
               <summary>Desglose por persona ({(settlement.balances || []).length})</summary>
               <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
                 {(settlement.balances || []).map((b) => (
@@ -593,19 +821,43 @@ export default function LogisticsView({
               </div>
             </details>
 
-            {expenses.length > 0 && (
-              <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-                <span className="bento-eyebrow">Historial ({expenses.length})</span>
+            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
+              <span className="bento-eyebrow">Historial de gastos reales ({expenses.length})</span>
+              {expenses.length === 0 ? (
+                <div className="empty-state-card" style={{ marginTop: 10, padding: "20px 16px" }}>
+                  <div style={{ fontWeight: 700, fontSize: "0.92rem", color: "var(--ink)" }}>
+                    Sin gastos reales registrados todavía
+                  </div>
+                  <p className="helper-text">
+                    Cuando alguien pague insumos, registra el ticket aquí para calcular quién le paga a quién.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ marginTop: 4 }}
+                    onClick={() => (isRestricted ? onRestrictedAttempt() : setExpenseModalOpen(true))}
+                  >
+                    <Plus size={14} /> Registrar primer gasto
+                  </button>
+                </div>
+              ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
                   {expenses.map((exp) => {
                     const canDel = isAdmin || (!isRestricted && (exp.paid_by_email || "").toLowerCase() === myEmail);
+                    const dateLabel = formatShortDate(exp.created_at);
+                    const isPersonal = exp.expense_type === "personal";
                     return (
                       <div key={exp.id} className="supply-row" style={{ padding: "9px 12px" }}>
                         <div style={{ minWidth: 0, flex: 1 }}>
-                          <div style={{ fontSize: "0.85rem", fontWeight: 600 }}>{exp.title}</div>
-                          <div style={{ fontSize: "0.74rem", color: "var(--ink-muted)" }}>
-                            Pagó {userByEmail.get((exp.paid_by_email || "").toLowerCase()) || exp.paid_by_email} &middot;{" "}
-                            {exp.expense_type === "personal" ? "Personal" : "Comunitario"}
+                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                            <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>{exp.title}</span>
+                            <span className={`status-badge ${isPersonal ? "is-muted" : "is-confirmed"}`}>
+                              {isPersonal ? "Personal" : "Comunitario"}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: "0.74rem", color: "var(--ink-muted)", marginTop: 2 }}>
+                            {dateLabel ? `${dateLabel} · ` : ""}
+                            Pagó {userByEmail.get((exp.paid_by_email || "").toLowerCase()) || exp.paid_by_email}
                             {exp.notes ? ` · ${exp.notes}` : ""}
                           </div>
                         </div>
@@ -628,8 +880,8 @@ export default function LogisticsView({
                     );
                   })}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -293,6 +293,186 @@ await runTest("OptimisticUI: apartar/liberar insumo, responsable, juegos de mesa
   assert.equal(sVote.contest_submissions[0].votes_count, 1);
 });
 
+await runTest("OptimisticUI (regresión contrato backend): metadata.boardGames, anyCarDriver y author_email", () => {
+  const liveShape = {
+    me: { email: "tito@test.com", name: "Tito", attendance: "confirmed", role: "admin" },
+    users: [
+      { email: "tito@test.com", name: "Tito", attendance: "confirmed" },
+      { email: "alex@test.com", name: "Alex", attendance: "confirmed" }
+    ],
+    activities: [
+      {
+        id: 50,
+        title: "Noche de juegos",
+        votes: ["alex@test.com"],
+        downvotes: [],
+        metadata: {
+          boardGames: [
+            { id: "bg_live_1", name: "Catan", votes: ["alex@test.com"], ownerEmail: "", ownerName: "" }
+          ]
+        }
+      }
+    ],
+    supplies: [],
+    cars: [
+      { id: 11, driver_email: "tito@test.com", seats: 3, passengers: [] },
+      { id: 12, driver_email: "alex@test.com", seats: 3, passengers: [] }
+    ],
+    contest_submissions: [
+      { id: 201, author_email: "alex@test.com", voters: [], votes_count: 0 },
+      { id: 202, author_email: "tito@test.com", voters: [], votes_count: 0 }
+    ]
+  };
+
+  // metadata.boardGames vote + immutability + <5ms
+  const t0 = performance.now();
+  const bgVoted = applyOptimisticBoardGameVote(liveShape, 50, "bg_live_1");
+  const dt = performance.now() - t0;
+  assert.deepEqual(liveShape.activities[0].metadata.boardGames[0].votes, ["alex@test.com"], "No debe mutar metadata.boardGames original");
+  assert.deepEqual(bgVoted.activities[0].metadata.boardGames[0].votes, ["alex@test.com", "tito@test.com"]);
+  assert.ok(dt < 5, `Actualización optimista de metadata.boardGames debe tomar <5ms, tardó ${dt.toFixed(3)}ms`);
+
+  const bgUnvoted = applyOptimisticBoardGameVote(bgVoted, 50, "bg_live_1");
+  assert.deepEqual(bgUnvoted.activities[0].metadata.boardGames[0].votes, ["alex@test.com"]);
+
+  // metadata.boardGames ownerEmail / ownerName toggle
+  const bgOwned = applyOptimisticBoardGameOwner(liveShape, 50, "bg_live_1");
+  assert.equal(bgOwned.activities[0].metadata.boardGames[0].ownerEmail, "tito@test.com");
+  assert.equal(bgOwned.activities[0].metadata.boardGames[0].ownerName, "Tito");
+  assert.equal(liveShape.activities[0].metadata.boardGames[0].ownerEmail, "", "No debe mutar ownerEmail original");
+
+  const bgUnowned = applyOptimisticBoardGameOwner(bgOwned, 50, "bg_live_1");
+  assert.equal(bgUnowned.activities[0].metadata.boardGames[0].ownerEmail, "");
+  assert.equal(bgUnowned.activities[0].metadata.boardGames[0].ownerName, "");
+
+  // anyCarDriver guard: conductor de coche 11 no puede subirse al coche 12
+  const carBlocked = applyOptimisticCarPassenger(liveShape, 12);
+  assert.equal(carBlocked, liveShape, "Conductor de otro coche no debe poder unirse como pasajero");
+  assert.equal(carBlocked.cars[1].passengers.length, 0);
+
+  // author_email contest self-vote guard + voto válido a otro
+  const selfBlocked = applyOptimisticContestVote(liveShape, 202);
+  assert.equal(selfBlocked.contest_submissions[1].votes_count, 0, "Debe bloquear auto-voto usando author_email");
+  const otherVoted = applyOptimisticContestVote(liveShape, 201);
+  assert.equal(otherVoted.contest_submissions[0].votes_count, 1);
+  assert.deepEqual(otherVoted.contest_submissions[0].voters, ["tito@test.com"]);
+});
+
+await runTest("OptimisticUI (regresión bordes y ActivityDrawer): arreglos vacíos, sin metadata y sincronía act.supplies", () => {
+  const emptyState = {
+    me: { email: "tito@test.com", name: "Tito", role: "member" },
+    users: [],
+    activities: [{ id: 1, title: "Sin metadata" }],
+    supplies: [],
+    cars: [],
+    contest_submissions: []
+  };
+  assert.equal(applyOptimisticBoardGameVote(emptyState, 1, "g1").activities[0].id, 1);
+  assert.equal(applyOptimisticBoardGameOwner(emptyState, 1, "g1").activities[0].id, 1);
+  assert.equal(applyOptimisticCarPassenger(emptyState, 99), emptyState);
+  assert.equal(applyOptimisticContestVote(emptyState, 99), emptyState);
+
+  // Al apartar/liberar un insumo, debe actualizar tanto bootstrap.supplies como bootstrap.activities[i].supplies (usado por ActivityDrawer)
+  const withActivitySupplies = {
+    me: { email: "tito@test.com", name: "Tito", role: "member" },
+    supplies: [{ id: 77, activity_id: 10, name: "Hielera", target_qty: 1, claimers: [], coverage_pct: 0 }],
+    activities: [
+      {
+        id: 10,
+        title: "Carnita",
+        decision_status: "confirmed",
+        supply_coverage_pct: 0,
+        supplies: [{ id: 77, activity_id: 10, name: "Hielera", target_qty: 1, claimers: [], coverage_pct: 0 }]
+      }
+    ]
+  };
+  const claimed = applyOptimisticSupplyClaim(withActivitySupplies, 77);
+  assert.deepEqual(claimed.supplies[0].claimers, ["tito@test.com"]);
+  assert.deepEqual(
+    claimed.activities[0].supplies[0].claimers,
+    ["tito@test.com"],
+    "applyOptimisticSupplyClaim debe sincronizar activities[i].supplies para que ActivityDrawer refleje el cambio en 0ms"
+  );
+  assert.equal(withActivitySupplies.activities[0].supplies[0].claimers.length, 0, "No debe mutar act.supplies original");
+});
+
+await runTest("OptimisticUI (regresión Milestone 2): chromatic_tier/quorum, supply coverage y no-unvote en concurso", () => {
+  // 1. Voto en actividad: actualiza chromatic_tier y promueve a confirmed al llegar a 5 votos netos
+  const baseAct = {
+    me: { email: "tito@test.com", name: "Tito", role: "member" },
+    quorum_threshold: 5,
+    activities: [
+      {
+        id: 1,
+        title: "Fogata",
+        decision_status: "proposed",
+        auto_confirm_locked: false,
+        quorum_target: 5,
+        votes: ["a@test.com", "b@test.com", "c@test.com", "d@test.com"],
+        downvotes: [],
+        chromatic_tier: "gold",
+        supplies: []
+      },
+      {
+        id: 2,
+        title: "Locked",
+        decision_status: "proposed",
+        auto_confirm_locked: true,
+        quorum_target: 5,
+        votes: ["a@test.com", "b@test.com", "c@test.com", "d@test.com"],
+        downvotes: [],
+        chromatic_tier: "gold",
+        supplies: []
+      }
+    ]
+  };
+  const promoted = applyOptimisticVote(baseAct, 1, "up");
+  assert.equal(promoted.activities[0].decision_status, "confirmed");
+  assert.equal(promoted.activities[0].chromatic_tier, "ruby");
+  assert.equal(promoted.activities[0].progress_phase, "supplies");
+
+  const locked = applyOptimisticVote(baseAct, 2, "up");
+  assert.equal(locked.activities[1].decision_status, "proposed", "auto_confirm_locked no debe auto-confirmarse");
+  assert.equal(locked.activities[1].chromatic_tier, "ruby");
+
+  // 2. Supply claim en actividad confirmada sincroniza supply_coverage_pct y chromatic_tier
+  const confirmedSup = {
+    me: { email: "tito@test.com", name: "Tito", role: "member" },
+    supplies: [{ id: 88, activity_id: 10, name: "Hielo", target_qty: 1, claimers: [], coverage_pct: 0, chromatic_tier: "stone" }],
+    activities: [
+      {
+        id: 10,
+        title: "Carnita",
+        decision_status: "confirmed",
+        supply_coverage_pct: 0,
+        chromatic_tier: "stone",
+        supplies: [{ id: 88, activity_id: 10, name: "Hielo", target_qty: 1, claimers: [], coverage_pct: 0, chromatic_tier: "stone" }]
+      }
+    ]
+  };
+  const claimed = applyOptimisticSupplyClaim(confirmedSup, 88);
+  assert.equal(claimed.supplies[0].chromatic_tier, "ruby");
+  assert.equal(claimed.activities[0].supply_coverage_pct, 100);
+  assert.equal(claimed.activities[0].chromatic_tier, "ruby");
+
+  // 3. Concurso: re-clic en diseño ya votado NO des-vota, y cambiar voto mueve limpiamente
+  const contestState = {
+    me: { email: "tito@test.com", name: "Tito", role: "member" },
+    contest_submissions: [
+      { id: 1, author_email: "luis@test.com", voters: ["tito@test.com"], votes_count: 1 },
+      { id: 2, author_email: "alex@test.com", voters: [], votes_count: 0 }
+    ]
+  };
+  const reclick = applyOptimisticContestVote(contestState, 1);
+  assert.equal(reclick, contestState, "Re-clic en el mismo diseño no debe des-votar");
+  assert.equal(reclick.contest_submissions[0].votes_count, 1);
+
+  const switched = applyOptimisticContestVote(contestState, 2);
+  assert.equal(switched.contest_submissions[0].votes_count, 0);
+  assert.equal(switched.contest_submissions[1].votes_count, 1);
+  assert.deepEqual(switched.contest_submissions[1].voters, ["tito@test.com"]);
+});
+
 console.log(`\n========================================`);
 console.log(`Pusio.26 Mobile UX Tester: ${stats.passed} passed, ${stats.failed} failed`);
 console.log(`========================================`);

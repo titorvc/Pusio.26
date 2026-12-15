@@ -126,7 +126,10 @@ class Settings:
     allowed_origins: list[str] = field(
         default_factory=lambda: [
             o.strip()
-            for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,https://titorvc.github.io").split(",")
+            for o in os.getenv(
+                "ALLOWED_ORIGINS",
+                "http://127.0.0.1:5173,http://localhost:5173,https://titorvc.github.io",
+            ).split(",")
             if o.strip()
         ]
     )

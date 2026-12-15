@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+try:
+    import psycopg
+except ImportError:  # pragma: no cover
+    psycopg = None  # type: ignore[assignment]
 
 from .config import RESTRICTED_VOTER_MESSAGE, Settings, get_settings
 from .models import (
@@ -34,6 +41,26 @@ from .storage import MemoryRepository, PostgresRepository
 load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
 
 
+class _RepoScopeMiddleware:
+    """Middleware ASGI ligero para reutilizar 1 conexión DB por petición HTTP."""
+
+    def __init__(self, app, get_repo) -> None:
+        self.app = app
+        self.get_repo = get_repo
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        repo = self.get_repo()
+        scope_cm = repo.request_scope() if hasattr(repo, "request_scope") else None
+        if scope_cm is None:
+            await self.app(scope, receive, send)
+            return
+        with scope_cm:
+            await self.app(scope, receive, send)
+
+
 def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
     if repo is None:
@@ -47,14 +74,26 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
                     "/home/titorvc/Posada_Chelem_2026/data/backups/supabase_live_20261208_053531.json"
                 )
 
+    @asynccontextmanager
+    async def lifespan(fastapi_app: FastAPI):
+        yield
+        current_repo = getattr(fastapi_app.state, "repo", None)
+        if current_repo is not None and hasattr(current_repo, "close"):
+            current_repo.close()
+
     app = FastAPI(
         title="Pusio.26 API",
         version="2.0.0",
         description="Backend atómico en FastAPI para Pusio.26 con JWT de Supabase, RBAC dinámico, Splitwise y Gemini.",
+        lifespan=lifespan,
     )
     app.state.repo = repo
     app.state.settings = cfg
 
+    def _get_repo():
+        return app.state.repo
+
+    app.add_middleware(_RepoScopeMiddleware, get_repo=_get_repo)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.allowed_origins,
@@ -63,14 +102,21 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    def _get_repo():
-        return app.state.repo
-
     def _get_settings():
         return app.state.settings
 
     app.dependency_overrides[get_settings] = _get_settings
     require_auth, require_member_or_admin, require_admin, enforce_vote_rate_limit = build_auth_dependencies(_get_repo)
+
+    if psycopg is not None:
+        async def _handle_db_unavailable(_request: Request, _exc: Exception) -> JSONResponse:
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"detail": "Base de datos temporalmente no disponible"},
+            )
+
+        app.add_exception_handler(psycopg.OperationalError, _handle_db_unavailable)
+        app.add_exception_handler(psycopg.InterfaceError, _handle_db_unavailable)
 
     @app.get("/api/health")
     def health():

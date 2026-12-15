@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from "react";
+import React, { useEffect, useState, useCallback, useRef, lazy, Suspense } from "react";
 import { ShieldAlert } from "lucide-react";
 import { supabase, signOut } from "./lib/supabase";
 import { apiRequest } from "./lib/api";
@@ -20,9 +20,57 @@ import MobileBottomNav from "./components/MobileBottomNav";
 import PlanView from "./components/PlanView";
 import LogisticsView from "./components/LogisticsView";
 import GroupView from "./components/GroupView";
-import ProfileAdminModal from "./components/ProfileAdminModal";
-import RobotStudioModal from "./components/RobotStudioModal";
-import WelcomeModal from "./components/WelcomeModal";
+
+const ProfileAdminModal = lazy(() => import("./components/ProfileAdminModal"));
+const RobotStudioModal = lazy(() => import("./components/RobotStudioModal"));
+const WelcomeModal = lazy(() => import("./components/WelcomeModal"));
+
+class ChunkErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="overlay-backdrop" role="alertdialog" aria-modal="true" onClick={this.props.onClose}>
+          <div className="modal-panel" style={{ maxWidth: 380, textAlign: "center" }} onClick={(e) => e.stopPropagation()}>
+            <span className="bento-eyebrow">Error de carga</span>
+            <h3 style={{ margin: "2px 0 0", fontSize: "1.05rem" }}>No se pudo cargar este módulo</h3>
+            <p className="helper-text">Verifica tu conexión o recarga la página para obtener la última versión.</p>
+            <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => this.setState({ hasError: false })}>
+                Reintentar
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => window.location.reload()}>
+                Recargar
+              </button>
+              {this.props.onClose && (
+                <button type="button" className="btn btn-sm" onClick={this.props.onClose}>
+                  Cerrar
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function ModalSuspenseFallback({ label = "Cargando..." }) {
+  return (
+    <div className="overlay-backdrop" role="status" aria-live="polite" aria-label={label}>
+      <div className="modal-panel" style={{ maxWidth: 260, textAlign: "center" }}>
+        <span className="mono" style={{ fontSize: "0.84rem", color: "var(--ink-muted)" }}>{label}</span>
+      </div>
+    </div>
+  );
+}
 
 const WELCOME_STORAGE_KEY = "p26_welcome_seen_v1";
 
@@ -40,8 +88,14 @@ export default function App() {
   const [weather, setWeather] = useState(null);
   const [toast, setToast] = useState("");
   const lastLoadedTokenRef = useRef("");
+  const bootstrapRef = useRef(null);
+  bootstrapRef.current = bootstrap;
+  const tokenRef = useRef("");
+  tokenRef.current = session?.access_token || "";
   const toastTimerRef = useRef(null);
   const mutationSeqRef = useRef(0);
+  const inFlightMutationsRef = useRef(0);
+  const needsReconcileRef = useRef(false);
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -56,10 +110,35 @@ export default function App() {
     applyTheme(theme, false);
   }, [theme]);
 
+  const isAuthenticated = Boolean(session && bootstrap);
   useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
     fetchChelemWeather().then((w) => {
-      if (w) setWeather(w);
+      if (active && w) setWeather(w);
     });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
+
+  const clearLocalAuthSession = useCallback(async () => {
+    lastLoadedTokenRef.current = "";
+    try {
+      Object.keys(window.localStorage).forEach((k) => {
+        if (k.startsWith("sb-")) window.localStorage.removeItem(k);
+      });
+    } catch {
+      // ignore
+    }
+    try {
+      await Promise.race([
+        supabase.auth.signOut({ scope: "local" }),
+        new Promise((resolve) => setTimeout(resolve, 1200))
+      ]);
+    } catch {
+      // ignore offline/network signOut failures
+    }
   }, []);
 
   useEffect(() => {
@@ -69,16 +148,9 @@ export default function App() {
 
     async function initAuth() {
       if (forceLogout) {
-        try {
-          await signOut();
-        } catch {
-          // ignore
-        }
+        await clearLocalAuthSession();
         try {
           window.localStorage.removeItem(WELCOME_STORAGE_KEY);
-          Object.keys(window.localStorage).forEach((k) => {
-            if (k.startsWith("sb-")) window.localStorage.removeItem(k);
-          });
         } catch {
           // ignore
         }
@@ -94,10 +166,17 @@ export default function App() {
         return;
       }
 
-      const { data } = await supabase.auth.getSession();
-      if (active) {
-        setSession(data?.session || null);
-        setAuthReady(true);
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (active) {
+          setSession(data?.session || null);
+        }
+      } catch {
+        if (active) {
+          setSession(null);
+        }
+      } finally {
+        if (active) setAuthReady(true);
       }
     }
 
@@ -120,8 +199,11 @@ export default function App() {
       setAuthError("");
     }
     try {
-      const data = await apiRequest("/api/bootstrap", { token: accessToken });
-      if (expectedSeq !== null && expectedSeq !== mutationSeqRef.current) {
+      const data = await apiRequest("/api/bootstrap", { token: accessToken, timeoutMs: 10000 });
+      if (
+        expectedSeq !== null &&
+        (expectedSeq !== mutationSeqRef.current || inFlightMutationsRef.current > 0)
+      ) {
         return;
       }
       setBootstrap(data);
@@ -130,7 +212,8 @@ export default function App() {
       if (err.status === 401 || err.status === 403) {
         setBootstrap(null);
         setAuthError(msg);
-        await signOut();
+        await clearLocalAuthSession();
+        setSession(null);
       } else {
         setBootstrap((prev) => {
           if (!prev) setAuthError(msg);
@@ -141,14 +224,20 @@ export default function App() {
     } finally {
       if (!silent) setLoadingData(false);
     }
-  }, [showToast]);
+  }, [clearLocalAuthSession, showToast]);
 
   useEffect(() => {
     const tok = session?.access_token || "";
     if (tok) {
       if (tok !== lastLoadedTokenRef.current) {
         lastLoadedTokenRef.current = tok;
-        loadBootstrap(tok);
+        const hasBootstrap = Boolean(bootstrapRef.current);
+        loadBootstrap(
+          tok,
+          hasBootstrap
+            ? { silent: true, expectedSeq: mutationSeqRef.current }
+            : undefined
+        );
       }
     } else {
       lastLoadedTokenRef.current = "";
@@ -174,9 +263,112 @@ export default function App() {
   }
 
   async function handleSignOut() {
-    await signOut();
+    setProfileOpen(false);
+    setRobotStudioOpen(false);
+    setWelcomeOpen(false);
+    setAuthError("");
     setBootstrap(null);
+    setSession(null);
+    await clearLocalAuthSession();
+    try {
+      await Promise.race([
+        signOut(),
+        new Promise((resolve) => setTimeout(resolve, 1200))
+      ]);
+    } catch {
+      // ignore offline/network signOut failures
+    }
   }
+
+  const runApi = useCallback(async (fn, successMsg, optimisticUpdater = null) => {
+    mutationSeqRef.current += 1;
+    inFlightMutationsRef.current += 1;
+    if (typeof optimisticUpdater === "function") {
+      setBootstrap((prev) => optimisticUpdater(prev));
+    }
+    let decremented = false;
+    const finishMutation = () => {
+      if (decremented) return;
+      decremented = true;
+      inFlightMutationsRef.current = Math.max(0, inFlightMutationsRef.current - 1);
+    };
+    try {
+      const res = await fn();
+      finishMutation();
+      if (successMsg) showToast(successMsg);
+      const currentTok = tokenRef.current;
+      if (inFlightMutationsRef.current > 0) {
+        needsReconcileRef.current = true;
+      } else if (currentTok) {
+        needsReconcileRef.current = false;
+        const reconcileSeq = mutationSeqRef.current;
+        if (typeof optimisticUpdater === "function") {
+          loadBootstrap(currentTok, { silent: true, expectedSeq: reconcileSeq });
+        } else {
+          await loadBootstrap(currentTok, { silent: true, expectedSeq: reconcileSeq });
+        }
+      }
+      return res ?? true;
+    } catch (err) {
+      finishMutation();
+      if (err?.status === 401) {
+        setBootstrap(null);
+        setAuthError(err.detail || "Tu sesión expiró. Vuelve a entrar con Google.");
+        await clearLocalAuthSession();
+        setSession(null);
+        return false;
+      }
+      showToast(err.detail || "No se pudo completar la acción.");
+      const shouldReconcile = typeof optimisticUpdater === "function" || needsReconcileRef.current;
+      const currentTok = tokenRef.current;
+      if (inFlightMutationsRef.current > 0) {
+        if (typeof optimisticUpdater === "function") needsReconcileRef.current = true;
+      } else if (shouldReconcile && currentTok) {
+        needsReconcileRef.current = false;
+        await loadBootstrap(currentTok, { silent: true, expectedSeq: mutationSeqRef.current });
+      }
+      return false;
+    }
+  }, [clearLocalAuthSession, loadBootstrap, showToast]);
+
+  const handleVoteActivity = useCallback(
+    (id, vote_type) =>
+      runApi(
+        () => apiRequest(`/api/activities/${id}/vote`, { method: "POST", body: { vote_type }, token: tokenRef.current }),
+        null,
+        (prev) => applyOptimisticVote(prev, id, vote_type)
+      ),
+    [runApi]
+  );
+
+  const handleToggleSupplyClaim = useCallback(
+    (id) =>
+      runApi(
+        () => apiRequest(`/api/supplies/${id}/claim`, { method: "POST", token: tokenRef.current }),
+        null,
+        (prev) => applyOptimisticSupplyClaim(prev, id)
+      ),
+    [runApi]
+  );
+
+  const handleToggleResponsible = useCallback(
+    (id) =>
+      runApi(
+        () => apiRequest(`/api/activities/${id}/responsible`, { method: "POST", token: tokenRef.current }),
+        "Responsable actualizado",
+        (prev) => applyOptimisticResponsible(prev, id)
+      ),
+    [runApi]
+  );
+
+  const handleUpdateSchedule = useCallback(
+    (id, payload) =>
+      runApi(
+        () => apiRequest(`/api/activities/${id}/schedule`, { method: "PATCH", body: payload, token: tokenRef.current }),
+        "Horario actualizado"
+      ),
+    [runApi]
+  );
 
   if (!authReady) {
     return (
@@ -204,8 +396,13 @@ export default function App() {
         <div className="login-gate-wrap">
           <div className="modal-panel" style={{ maxWidth: 420, textAlign: "center" }}>
             <span className="bento-eyebrow">Conexión temporal</span>
-            <h3 style={{ margin: "4px 0 0", fontSize: "1.12rem" }}>El servidor está despertando</h3>
-            <p style={{ margin: 0, fontSize: "0.84rem", color: "var(--ink-secondary)" }}>{authError}</p>
+            <h3 style={{ margin: "4px 0 0", fontSize: "1.12rem" }}>No se pudo conectar con Pusio.26</h3>
+            <p style={{ margin: 0, fontSize: "0.84rem", color: "var(--ink-secondary)" }}>
+              Si el servidor estaba en reposo, tarda unos segundos en despertar. Intenta de nuevo.
+            </p>
+            {authError && (
+              <p className="helper-text" style={{ margin: 0 }}>{authError}</p>
+            )}
             <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
               <button type="button" className="btn btn-primary" onClick={() => loadBootstrap(session.access_token)}>
                 Reintentar
@@ -228,30 +425,6 @@ export default function App() {
   const isRestricted = me.role === "restricted_voter";
   const token = session.access_token;
 
-  async function runApi(fn, successMsg, optimisticUpdater = null) {
-    const seq = ++mutationSeqRef.current;
-    if (typeof optimisticUpdater === "function") {
-      setBootstrap((prev) => optimisticUpdater(prev));
-    }
-    try {
-      const res = await fn();
-      if (successMsg) showToast(successMsg);
-      // Reconciliación silenciosa en segundo plano sin bloquear el feedback visual
-      if (typeof optimisticUpdater === "function") {
-        loadBootstrap(token, { silent: true, expectedSeq: seq });
-      } else {
-        await loadBootstrap(token, { silent: true, expectedSeq: seq });
-      }
-      return res ?? true;
-    } catch (err) {
-      if (typeof optimisticUpdater === "function") {
-        await loadBootstrap(token, { silent: true });
-      }
-      showToast(err.detail || "No se pudo completar la acción.");
-      return false;
-    }
-  }
-
   return (
     <>
       <TopBar
@@ -261,6 +434,7 @@ export default function App() {
         theme={theme}
         onToggleTheme={toggleTheme}
         me={me}
+        attendance={myUserRow?.attendance || "pending"}
         onOpenHelp={() => setWelcomeOpen(true)}
         onOpenProfile={() => setProfileOpen(true)}
         onSignOut={handleSignOut}
@@ -279,45 +453,22 @@ export default function App() {
         {activeTab === "plan" && (
           <PlanView
             bootstrap={bootstrap}
-            onVoteActivity={(id, vote_type) =>
-              runApi(
-                () => apiRequest(`/api/activities/${id}/vote`, { method: "POST", body: { vote_type }, token }),
-                null,
-                (prev) => applyOptimisticVote(prev, id, vote_type)
-              )
-            }
+            onVoteActivity={handleVoteActivity}
             onCreateActivity={(payload) =>
-              runApi(() => apiRequest("/api/activities", { method: "POST", body: payload, token }), "Propuesta publicada")
+              runApi(() => apiRequest("/api/activities", { method: "POST", body: payload, token: tokenRef.current }), "Propuesta publicada")
             }
             onAdminSetStatus={(id, decision_status) =>
               runApi(
-                () => apiRequest(`/api/activities/${id}/status`, { method: "PATCH", body: { decision_status }, token }),
+                () => apiRequest(`/api/activities/${id}/status`, { method: "PATCH", body: { decision_status }, token: tokenRef.current }),
                 "Estado actualizado"
               )
             }
-            onUpdateSchedule={(id, payload) =>
-              runApi(
-                () => apiRequest(`/api/activities/${id}/schedule`, { method: "PATCH", body: payload, token }),
-                "Horario actualizado"
-              )
-            }
-            onToggleResponsible={(id) =>
-              runApi(
-                () => apiRequest(`/api/activities/${id}/responsible`, { method: "POST", token }),
-                "Responsable actualizado",
-                (prev) => applyOptimisticResponsible(prev, id)
-              )
-            }
+            onUpdateSchedule={handleUpdateSchedule}
+            onToggleResponsible={handleToggleResponsible}
             onDeleteActivity={(id) =>
-              runApi(() => apiRequest(`/api/activities/${id}`, { method: "DELETE", token }), "Actividad eliminada")
+              runApi(() => apiRequest(`/api/activities/${id}`, { method: "DELETE", token: tokenRef.current }), "Actividad eliminada")
             }
-            onToggleSupplyClaim={(id) =>
-              runApi(
-                () => apiRequest(`/api/supplies/${id}/claim`, { method: "POST", token }),
-                null,
-                (prev) => applyOptimisticSupplyClaim(prev, id)
-              )
-            }
+            onToggleSupplyClaim={handleToggleSupplyClaim}
             onCreateBasicSupply={(payload) =>
               runApi(() => apiRequest("/api/supplies", { method: "POST", body: payload, token }), "Insumo agregado")
             }
@@ -347,6 +498,15 @@ export default function App() {
             onDeleteBoardGame={(activityId, gameId) =>
               runApi(() => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}`, { method: "DELETE", token }), "Juego quitado")
             }
+            onSuggestSupplies={async (payload) => {
+              try {
+                return await apiRequest("/api/activities/suggest-supplies", { method: "POST", body: payload, token });
+              } catch (err) {
+                showToast(err.detail || "No se pudieron generar sugerencias.");
+                return null;
+              }
+            }}
+            onNavigateTab={setActiveTab}
             onRestrictedAttempt={() => showToast(me.restricted_message)}
           />
         )}
@@ -370,6 +530,7 @@ export default function App() {
             onDeleteExpense={(expId) =>
               runApi(() => apiRequest(`/api/expenses/${expId}`, { method: "DELETE", token }), "Gasto eliminado")
             }
+            onNavigateTab={setActiveTab}
             onRestrictedAttempt={() => showToast(me.restricted_message)}
             onCopySuccess={(msg) => showToast(msg)}
           />
@@ -402,55 +563,74 @@ export default function App() {
                 (prev) => applyOptimisticContestVote(prev, submission_id)
               )
             }
+            onNavigateTab={setActiveTab}
             onRestrictedAttempt={() => showToast(me.restricted_message)}
           />
         )}
       </main>
 
-      <WelcomeModal
-        open={welcomeOpen}
-        onClose={handleCloseWelcome}
-      />
+      {welcomeOpen && (
+        <ChunkErrorBoundary onClose={handleCloseWelcome}>
+          <Suspense fallback={<ModalSuspenseFallback label="Cargando guía..." />}>
+            <WelcomeModal
+              open={welcomeOpen}
+              onClose={handleCloseWelcome}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
+      )}
 
-      <ProfileAdminModal
-        open={profileOpen}
-        bootstrap={bootstrap}
-        onClose={() => setProfileOpen(false)}
-        onUpdateAttendance={(attendance) =>
-          runApi(
-            () => apiRequest("/api/group/attendance", { method: "PATCH", body: { attendance }, token }),
-            "Asistencia actualizada",
-            (prev) => applyOptimisticAttendance(prev, attendance)
-          )
-        }
-        onSaveCustomTitle={(payload) =>
-          runApi(() => apiRequest("/api/group/robot", { method: "PATCH", body: payload, token }), "Título actualizado")
-        }
-        onOpenRobotStudio={() => {
-          setProfileOpen(false);
-          setRobotStudioOpen(true);
-        }}
-        onAdminChangeRole={(email, role, reason) =>
-          runApi(
-            () => apiRequest(`/api/admin/users/${encodeURIComponent(email)}/role`, { method: "PATCH", body: { role, reason }, token }),
-            `Rol de ${email} actualizado a ${role}`
-          )
-        }
-        onFetchAuditLog={() => apiRequest("/api/admin/audit-log?limit=30", { token })}
-        onRestrictedAttempt={() => showToast(me.restricted_message)}
-        onCopySuccess={(msg) => showToast(msg)}
-      />
+      {profileOpen && (
+        <ChunkErrorBoundary onClose={() => setProfileOpen(false)}>
+          <Suspense fallback={<ModalSuspenseFallback label="Cargando perfil..." />}>
+            <ProfileAdminModal
+              open={profileOpen}
+              bootstrap={bootstrap}
+              onClose={() => setProfileOpen(false)}
+              onUpdateAttendance={(attendance) =>
+                runApi(
+                  () => apiRequest("/api/group/attendance", { method: "PATCH", body: { attendance }, token: tokenRef.current }),
+                  "Asistencia actualizada",
+                  (prev) => applyOptimisticAttendance(prev, attendance)
+                )
+              }
+              onSaveCustomTitle={(payload) =>
+                runApi(() => apiRequest("/api/group/robot", { method: "PATCH", body: payload, token: tokenRef.current }), "Título actualizado")
+              }
+              onOpenRobotStudio={() => {
+                setProfileOpen(false);
+                setRobotStudioOpen(true);
+              }}
+              onAdminChangeRole={(email, role, reason) =>
+                runApi(
+                  () => apiRequest(`/api/admin/users/${encodeURIComponent(email)}/role`, { method: "PATCH", body: { role, reason }, token: tokenRef.current }),
+                  `Rol de ${email} actualizado a ${role}`
+                )
+              }
+              onFetchAuditLog={() => apiRequest("/api/admin/audit-log?limit=30", { token: tokenRef.current })}
+              onRestrictedAttempt={() => showToast(me.restricted_message)}
+              onCopySuccess={(msg) => showToast(msg)}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
+      )}
 
-      <RobotStudioModal
-        open={robotStudioOpen}
-        mode="avatar"
-        initialConfig={myUserRow?.robot_config}
-        seed={(me.email || "").toLowerCase()}
-        onClose={() => setRobotStudioOpen(false)}
-        onSave={({ config }) =>
-          runApi(() => apiRequest("/api/group/robot", { method: "PATCH", body: { robot_config: config }, token }), "Avatar guardado")
-        }
-      />
+      {robotStudioOpen && (
+        <ChunkErrorBoundary onClose={() => setRobotStudioOpen(false)}>
+          <Suspense fallback={<ModalSuspenseFallback label="Cargando Studio..." />}>
+            <RobotStudioModal
+              open={robotStudioOpen}
+              mode="avatar"
+              initialConfig={myUserRow?.robot_config}
+              seed={(me.email || "").toLowerCase()}
+              onClose={() => setRobotStudioOpen(false)}
+              onSave={({ config }) =>
+                runApi(() => apiRequest("/api/group/robot", { method: "PATCH", body: { robot_config: config }, token: tokenRef.current }), "Avatar guardado")
+              }
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
+      )}
 
       <MobileBottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
 

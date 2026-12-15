@@ -75,14 +75,17 @@ export default function RobotStudioModal({
   }
 
   return (
-    <div className="overlay-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
+    <div className="overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="robot-studio-title" onClick={onClose}>
       <div className="studio-modal-panel" onClick={(e) => e.stopPropagation()}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <span className="bento-eyebrow">Robot Studio Navideño &middot; 7 categorías</span>
-            <h3 style={{ margin: "2px 0 0", fontSize: "1.18rem", overflowWrap: "anywhere" }}>
+            <h3 id="robot-studio-title" style={{ margin: "2px 0 0", fontSize: "1.18rem", overflowWrap: "anywhere" }}>
               {mode === "contest" ? "Diseñar mi Pus.io para el concurso" : "Personalizar mi avatar"}
             </h3>
+            <p className="helper-text" style={{ marginTop: 4 }}>
+              Personaliza las 7 partes de tu robot y combina colores primarios y secundarios.
+            </p>
           </div>
           <button type="button" className="icon-btn" style={{ flexShrink: 0 }} onClick={onClose} aria-label="Cerrar Studio">
             <X size={16} />
@@ -116,7 +119,21 @@ export default function RobotStudioModal({
                   minLength={2}
                   maxLength={60}
                   required
+                  aria-invalid={designName.length > 0 && designName.trim().length < 2}
+                  aria-describedby="contestBotNameHint"
                 />
+                {designName.trim().length < 2 ? (
+                  <p
+                    id="contestBotNameHint"
+                    className={designName.length > 0 ? "field-error" : "field-hint"}
+                  >
+                    Escribe un nombre de al menos 2 caracteres para poder postularlo.
+                  </p>
+                ) : (
+                  <p id="contestBotNameHint" className="field-hint">
+                    Listo para postular ({designName.trim().length}/60).
+                  </p>
+                )}
               </div>
             )}
           </div>

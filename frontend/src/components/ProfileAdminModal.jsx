@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   X,
   ShieldCheck,
@@ -51,6 +51,7 @@ export default function ProfileAdminModal({
 }) {
   const [tab, setTab] = useState("me"); // 'me' | 'global' | 'admin'
   const [titlesOpen, setTitlesOpen] = useState(false);
+  const [suppliesOpen, setSuppliesOpen] = useState(true);
   const [openRank, setOpenRank] = useState(null);
   const [savingTitleId, setSavingTitleId] = useState("");
   const [draftAura, setDraftAura] = useState("#E11D48");
@@ -58,8 +59,13 @@ export default function ProfileAdminModal({
   const [loadingAudit, setLoadingAudit] = useState(false);
   const [exportPreview, setExportPreview] = useState(null);
   const avatarWrapRef = useRef(null);
+  const auraTimerRef = useRef(null);
+  const lastSavedAuraRef = useRef("");
+  const pendingAuraRef = useRef(null);
+  const onSaveCustomTitleRef = useRef(onSaveCustomTitle);
+  onSaveCustomTitleRef.current = onSaveCustomTitle;
 
-  const closeExportPreview = () => {
+  const closeExportPreview = useCallback(() => {
     setExportPreview((prev) => {
       if (prev && prev.objectUrl) {
         try {
@@ -70,7 +76,7 @@ export default function ProfileAdminModal({
       }
       return null;
     });
-  };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -135,9 +141,38 @@ export default function ProfileAdminModal({
   const mySupplies = useMemo(() => getPersonSuppliesSummary(myEmail, bootstrap), [myEmail, bootstrap]);
   const myTravelLine = useMemo(() => getPersonTravelLine(myEmail, bootstrap), [myEmail, bootstrap]);
 
+  const flushPendingAura = useCallback(async () => {
+    if (auraTimerRef.current) {
+      clearTimeout(auraTimerRef.current);
+      auraTimerRef.current = null;
+    }
+    const nextHex = pendingAuraRef.current;
+    pendingAuraRef.current = null;
+    if (
+      !nextHex ||
+      isRestricted ||
+      lastSavedAuraRef.current.toLowerCase() === nextHex.toLowerCase()
+    ) {
+      return;
+    }
+    const ok = await onSaveCustomTitleRef.current?.({ aura_color: nextHex });
+    if (ok) {
+      lastSavedAuraRef.current = nextHex;
+    }
+  }, [isRestricted]);
+
   useEffect(() => {
-    setDraftAura(myUser?.aura_color || "#E11D48");
+    const nextAura = myUser?.aura_color || "#E11D48";
+    setDraftAura(nextAura);
+    lastSavedAuraRef.current = nextAura;
+    pendingAuraRef.current = null;
   }, [myUser?.aura_color, open]);
+
+  useEffect(() => {
+    return () => {
+      void flushPendingAura();
+    };
+  }, [flushPendingAura]);
 
   const mySuppliesEstTotal = useMemo(
     () => mySupplies.reduce((acc, s) => acc + (s.estShare || 0), 0),
@@ -163,6 +198,7 @@ export default function ProfileAdminModal({
     if (!open) return;
     setTab("me");
     setTitlesOpen(false);
+    setSuppliesOpen(true);
     setOpenRank(null);
   }, [open]);
 
@@ -171,11 +207,18 @@ export default function ProfileAdminModal({
   useEffect(() => {
     if (!open) return;
     const onKey = (e) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      if (exportPreview) {
+        e.stopPropagation();
+        closeExportPreview();
+        return;
+      }
+      void flushPendingAura();
+      onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, exportPreview, closeExportPreview, flushPendingAura, onClose]);
 
   if (!open || !me) return null;
 
@@ -285,13 +328,16 @@ export default function ProfileAdminModal({
   }
 
   return (
-    <div className="overlay-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
+    <div className="overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title" onClick={onClose}>
       <div className="modal-panel summary-modal" onClick={(e) => e.stopPropagation()}>
+        <h2 id="profile-modal-title" className="sr-only">Mi perfil y resumen</h2>
         {/* Navegación superior limpia del modal */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
           <div className="segmented" role="tablist" aria-label="Secciones de perfil y resumen">
             <button
               type="button"
+              role="tab"
+              aria-selected={tab === "me"}
               className={`segmented-btn ${tab === "me" ? "is-active" : ""}`}
               onClick={() => setTab("me")}
             >
@@ -299,6 +345,8 @@ export default function ProfileAdminModal({
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={tab === "global"}
               className={`segmented-btn ${tab === "global" ? "is-active" : ""}`}
               onClick={() => setTab("global")}
             >
@@ -307,6 +355,8 @@ export default function ProfileAdminModal({
             {isAdmin && (
               <button
                 type="button"
+                role="tab"
+                aria-selected={tab === "admin"}
                 className={`segmented-btn ${tab === "admin" ? "is-active" : ""}`}
                 onClick={() => setTab("admin")}
               >
@@ -348,25 +398,27 @@ export default function ProfileAdminModal({
                 )}
               </div>
 
-              <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0, flexWrap: "wrap" }}>
                 <button
                   type="button"
-                  className={`icon-btn ${titlesOpen ? "is-active" : ""}`}
+                  className={`btn btn-sm ${titlesOpen ? "btn-primary" : ""}`}
                   onClick={() => setTitlesOpen((v) => !v)}
                   title={`Elegir título (${myProgress?.unlockedTitles.length || 0}/${TITLE_CATALOG.length})`}
-                  aria-label="Elegir título por rango"
+                  aria-label={`Elegir título por rango (${myProgress?.unlockedTitles.length || 0}/${TITLE_CATALOG.length})`}
                   aria-expanded={titlesOpen}
                 >
-                  <Award size={16} />
+                  <Award size={14} />
+                  <span>Títulos</span>
                 </button>
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="btn btn-sm"
                   onClick={() => (isRestricted ? onRestrictedAttempt() : onOpenRobotStudio())}
                   title="Personalizar mi robot"
-                  aria-label="Personalizar mi robot"
+                  aria-label="Personalizar avatar"
                 >
-                  <Palette size={16} />
+                  <Palette size={14} />
+                  <span>Avatar</span>
                 </button>
               </div>
             </div>
@@ -465,24 +517,27 @@ export default function ProfileAdminModal({
 
             {/* Selector compacto de asistencia (1 clic) */}
             {onUpdateAttendance && (
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                <span className="bento-eyebrow">Tu asistencia</span>
-                <div className="pill-bar">
-                  {[
-                    { id: "confirmed", label: "Confirmado" },
-                    { id: "pending", label: "Pendiente" },
-                    { id: "declined", label: "No voy" }
-                  ].map((st) => (
-                    <button
-                      key={st.id}
-                      type="button"
-                      className={`filter-chip ${myUser?.attendance === st.id ? "is-active" : ""}`}
-                      onClick={() => (isRestricted ? onRestrictedAttempt() : onUpdateAttendance(st.id))}
-                    >
-                      {st.label}
-                    </button>
-                  ))}
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                  <span className="bento-eyebrow">Tu asistencia</span>
+                  <div className="pill-bar">
+                    {[
+                      { id: "confirmed", label: "Confirmado" },
+                      { id: "pending", label: "Pendiente" },
+                      { id: "declined", label: "No voy" }
+                    ].map((st) => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        className={`filter-chip ${myUser?.attendance === st.id ? "is-active" : ""}`}
+                        onClick={() => (isRestricted ? onRestrictedAttempt() : onUpdateAttendance(st.id))}
+                      >
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+                <p className="helper-text">Tu estado afecta el cálculo de quórum y cuotas.</p>
               </div>
             )}
 
@@ -494,7 +549,14 @@ export default function ProfileAdminModal({
             </div>
 
             {/* TOGGLE PROTAGONISTA: Lo que llevo (minimalista + compañeros en actividad compartida) */}
-            <details className="summary-toggle">
+            <details
+              className="summary-toggle"
+              open={suppliesOpen}
+              onToggle={(e) => {
+                const next = e.currentTarget.open;
+                setSuppliesOpen(next);
+              }}
+            >
               <summary className="summary-toggle-head">
                 <span className="summary-section-label">
                   <ShoppingBag size={14} /> Lo que llevo ({mySupplies.length})
@@ -584,13 +646,27 @@ export default function ProfileAdminModal({
                         <span>Otro</span>
                         <input
                           type="color"
+                          aria-label="Color personalizado de aro"
                           value={draftAura}
-                          onChange={(e) => setDraftAura(e.target.value)}
-                          onBlur={(e) =>
-                            isRestricted
-                              ? onRestrictedAttempt()
-                              : onSaveCustomTitle({ aura_color: e.target.value })
-                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (isRestricted) {
+                              onRestrictedAttempt();
+                              return;
+                            }
+                            setDraftAura(val);
+                            pendingAuraRef.current = val;
+                            if (auraTimerRef.current) clearTimeout(auraTimerRef.current);
+                            auraTimerRef.current = setTimeout(() => {
+                              auraTimerRef.current = null;
+                              void flushPendingAura();
+                            }, 350);
+                          }}
+                          onBlur={() => {
+                            if (pendingAuraRef.current && !isRestricted) {
+                              void flushPendingAura();
+                            }
+                          }}
                           style={{ width: 18, height: 18, border: "none", padding: 0, background: "transparent", cursor: "pointer" }}
                         />
                       </label>
@@ -622,9 +698,12 @@ export default function ProfileAdminModal({
               )}
             </details>
 
-            <button type="button" className="btn btn-primary" style={{ width: "100%", padding: "10px 16px" }} onClick={handleDownloadSummary}>
-              <Download size={15} /> Descargar resumen
-            </button>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <p className="helper-text">Genera una tarjeta PNG lista para compartir en WhatsApp.</p>
+              <button type="button" className="btn btn-primary" style={{ width: "100%", padding: "10px 16px" }} onClick={handleDownloadSummary}>
+                <Download size={15} /> Descargar resumen
+              </button>
+            </div>
           </div>
         )}
 
@@ -683,14 +762,17 @@ export default function ProfileAdminModal({
               )}
             </div>
 
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ width: "100%", padding: "10px 16px" }}
-              onClick={handleDownloadGroupSummary}
-            >
-              <Download size={15} /> Descargar resumen del grupo
-            </button>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <p className="helper-text">Genera una tarjeta PNG lista para compartir en WhatsApp.</p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: "100%", padding: "10px 16px" }}
+                onClick={handleDownloadGroupSummary}
+              >
+                <Download size={15} /> Descargar resumen del grupo
+              </button>
+            </div>
           </div>
         )}
 

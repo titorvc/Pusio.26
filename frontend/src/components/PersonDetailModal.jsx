@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { X, Check, ChevronRight, ShoppingBag, Award, CarFront } from "lucide-react";
 import { useBodyScrollLock } from "../lib/useBodyScrollLock";
 import {
@@ -11,8 +11,24 @@ import PersonProgressRing from "./PersonProgressRing";
 
 const RANK_ORDER = ["legacy", "master", "distinguished", "notable", "base"];
 
+const ATTENDANCE_BADGE = {
+  confirmed: { label: "Confirmado", cls: "is-confirmed" },
+  pending: { label: "Pendiente", cls: "is-proposed" },
+  seen: { label: "Visto", cls: "is-muted" },
+  declined: { label: "No voy", cls: "is-warning" }
+};
+
 export default function PersonDetailModal({ open, user, progress, bootstrap, onClose }) {
+  const [suppliesOpen, setSuppliesOpen] = useState(true);
+  const userEmail = user?.email || "";
+
   useBodyScrollLock(open && Boolean(user) && Boolean(progress));
+
+  useEffect(() => {
+    if (open) {
+      setSuppliesOpen(true);
+    }
+  }, [open, userEmail]);
 
   useEffect(() => {
     if (!open) return;
@@ -43,8 +59,10 @@ export default function PersonDetailModal({ open, user, progress, bootstrap, onC
 
   if (!open || !user || !progress) return null;
 
+  const attBadge = ATTENDANCE_BADGE[user.attendance] || ATTENDANCE_BADGE.pending;
+
   return (
-    <div className="overlay-backdrop" role="dialog" aria-modal="true" onClick={onClose}>
+    <div className="overlay-backdrop" role="dialog" aria-modal="true" aria-labelledby="person-detail-title" onClick={onClose}>
       <div className="modal-panel summary-modal" onClick={(e) => e.stopPropagation()}>
         {/* Cabecera limpia de amigo */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
@@ -59,7 +77,8 @@ export default function PersonDetailModal({ open, user, progress, bootstrap, onC
             />
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <h3 style={{ margin: 0, fontSize: "1.18rem", overflowWrap: "anywhere" }}>{user.name}</h3>
+                <h3 id="person-detail-title" style={{ margin: 0, fontSize: "1.18rem", overflowWrap: "anywhere" }}>{user.name}</h3>
+                <span className={`status-badge ${attBadge.cls}`}>{attBadge.label}</span>
                 <span className={`person-status-tag person-tag-${progress.level.key}`}>
                   {progress.level.label}
                 </span>
@@ -108,7 +127,14 @@ export default function PersonDetailModal({ open, user, progress, bootstrap, onC
         </div>
 
         {/* Toggle: Qué lleva este integrante */}
-        <details className="summary-toggle">
+        <details
+          className="summary-toggle"
+          open={suppliesOpen}
+          onToggle={(e) => {
+            const next = e.currentTarget.open;
+            setSuppliesOpen(next);
+          }}
+        >
           <summary className="summary-toggle-head">
             <span className="summary-section-label">
               <ShoppingBag size={14} /> Qué lleva ({theirSupplies.length})

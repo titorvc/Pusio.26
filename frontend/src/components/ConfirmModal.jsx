@@ -26,10 +26,16 @@ export default function ConfirmModal({
   if (!open) return null;
 
   return (
-    <div className="overlay-backdrop is-confirm" role="dialog" aria-modal="true" onClick={onCancel}>
+    <div
+      className="overlay-backdrop is-confirm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-modal-title"
+      onClick={onCancel}
+    >
       <div className="modal-panel" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-          <h3 style={{ margin: 0, fontSize: "1.08rem", minWidth: 0 }}>{title}</h3>
+          <h3 id="confirm-modal-title" style={{ margin: 0, fontSize: "1.08rem", minWidth: 0 }}>{title}</h3>
           <button type="button" className="icon-btn" style={{ flexShrink: 0 }} onClick={onCancel} aria-label="Cerrar">
             <X size={16} />
           </button>

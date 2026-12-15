@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
@@ -21,30 +22,34 @@ class AuthenticatedUser:
 
 
 class SlidingWindowRateLimiter:
-    """Rate limiter en memoria por clave (email + bucket) en ventana de 60s."""
+    """Rate limiter en memoria thread-safe por clave (email + bucket) en ventana de 60s."""
 
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
     def check(self, key: str, max_requests: int, window_seconds: int = 60) -> None:
-        now = time.monotonic()
-        bucket = self._hits[key]
-        while bucket and (now - bucket[0]) > window_seconds:
-            bucket.popleft()
-        if len(bucket) >= max_requests:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Demasiadas solicitudes en poco tiempo. Espera un momento e intenta de nuevo.",
-            )
-        bucket.append(now)
+        with self._lock:
+            now = time.monotonic()
+            bucket = self._hits[key]
+            while bucket and (now - bucket[0]) > window_seconds:
+                bucket.popleft()
+            if len(bucket) >= max_requests:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Demasiadas solicitudes en poco tiempo. Espera un momento e intenta de nuevo.",
+                )
+            bucket.append(now)
 
     def reset(self) -> None:
-        self._hits.clear()
+        with self._lock:
+            self._hits.clear()
 
 
 rate_limiter = SlidingWindowRateLimiter()
 
 
+_jwks_lock = threading.Lock()
 _jwks_clients: dict[str, jwt.PyJWKClient] = {}
 
 
@@ -61,10 +66,11 @@ def decode_supabase_jwt(token: str, settings: Settings) -> dict:
     # Tokens asimétricos (ES256 / RS256) emitidos por Supabase Auth -> verificar vía JWKS oficial
     if alg in ("ES256", "RS256") and settings.supabase_url:
         jwks_url = f"{settings.supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
-        client = _jwks_clients.get(jwks_url)
-        if client is None:
-            client = jwt.PyJWKClient(jwks_url)
-            _jwks_clients[jwks_url] = client
+        with _jwks_lock:
+            client = _jwks_clients.get(jwks_url)
+            if client is None:
+                client = jwt.PyJWKClient(jwks_url)
+                _jwks_clients[jwks_url] = client
         try:
             signing_key = client.get_signing_key_from_jwt(token)
             return jwt.decode(
