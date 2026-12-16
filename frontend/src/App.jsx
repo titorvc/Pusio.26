@@ -601,6 +601,13 @@ export default function App() {
             onDeleteExpense={(expId) =>
               runApi(() => apiRequest(`/api/expenses/${expId}`, { method: "DELETE", token }), "Gasto eliminado")
             }
+            onToggleSupplyClaim={handleToggleSupplyClaim}
+            onCreateBasicSupply={(payload) =>
+              runApi(() => apiRequest("/api/supplies", { method: "POST", body: payload, token }), "Artículo agregado")
+            }
+            onDeleteSupply={(supId) =>
+              runApi(() => apiRequest(`/api/supplies/${supId}`, { method: "DELETE", token }), "Artículo eliminado")
+            }
             onNavigateTab={setActiveTab}
             onRestrictedAttempt={() => showToast(me.restricted_message)}
             onCopySuccess={(msg) => showToast(msg)}

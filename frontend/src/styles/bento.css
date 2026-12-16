@@ -2409,4 +2409,188 @@ h1, h2, h3, h4, .brand-mark, .bento-title, .stage-title, .activity-title {
   margin-top: 1px;
 }
 
+/* Extreme Minimalist Plan View */
+.plan-minimal-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.plan-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.plan-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.plan-block-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plan-block-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.plan-block-count {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+}
+
+.plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plan-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.12s ease;
+}
+
+.plan-row:hover {
+  border-color: var(--ink-muted);
+}
+
+.plan-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.moment-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 96px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  flex-shrink: 0;
+  line-height: 1.2;
+}
+
+.moment-badge-label {
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.moment-badge-time {
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+  margin-top: 1px;
+}
+
+.moment-badge.is-morning {
+  border-color: color-mix(in srgb, var(--prog-gold) 40%, var(--border));
+  background: color-mix(in srgb, var(--prog-gold) 10%, var(--surface));
+  color: var(--ink);
+}
+
+.moment-badge.is-afternoon {
+  border-color: color-mix(in srgb, var(--prog-mandarin) 40%, var(--border));
+  background: color-mix(in srgb, var(--prog-mandarin) 10%, var(--surface));
+  color: var(--ink);
+}
+
+.moment-badge.is-night {
+  border-color: color-mix(in srgb, var(--prog-indigo) 40%, var(--border));
+  background: color-mix(in srgb, var(--prog-indigo) 10%, var(--surface));
+  color: var(--ink);
+}
+
+.moment-badge.is-late {
+  border-color: color-mix(in srgb, var(--prog-ruby) 35%, var(--border));
+  background: color-mix(in srgb, var(--prog-ruby) 9%, var(--surface));
+  color: var(--ink);
+}
+
+.moment-badge.is-sunday {
+  border-color: color-mix(in srgb, var(--prog-green) 40%, var(--border));
+  background: color-mix(in srgb, var(--prog-green) 10%, var(--surface));
+  color: var(--ink);
+}
+
+.plan-row-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.plan-row-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.plan-row-quorum {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.plan-row-action {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+@media (max-width: 600px) {
+  .plan-row {
+    flex-wrap: wrap;
+    padding: 11px 12px;
+    gap: 8px 10px;
+  }
+  .moment-badge {
+    min-width: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+  }
+  .moment-badge-time {
+    margin-top: 0;
+  }
+  .plan-row-main {
+    flex: 1 1 100%;
+    order: 2;
+  }
+  .plan-row-action {
+    margin-left: auto;
+    order: 1;
+  }
+}
+
+
 

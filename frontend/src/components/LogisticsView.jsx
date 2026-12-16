@@ -1,7 +1,72 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
-import { CarFront, MapPin, Copy, Check, Trash2, Plus, X, ArrowRight } from "lucide-react";
+import {
+  CarFront,
+  MapPin,
+  Copy,
+  Check,
+  Trash2,
+  Plus,
+  X,
+  ArrowRight,
+  Flame,
+  CupSoda,
+  Cookie,
+  Package,
+  Laptop
+} from "lucide-react";
 import ConfirmModal from "./ConfirmModal";
 import { useBodyScrollLock } from "../lib/useBodyScrollLock";
+
+const SHOPPING_CHECKED_KEY = "p26_shopping_checked_v1";
+const EQUIPMENT_KEYWORD_RE =
+  /laptop|proyector|bocina|controlador|cable|extensi[oó]n|\busb\b|bal[oó]n|volley|burrito|juego de mesa|coordinaci[oó]n|montaje|equipo o material/i;
+
+function isEquipmentSupply(supply, activityById) {
+  if (!supply) return false;
+  if (supply.is_non_edible) return true;
+  const parent = supply.activity_id ? activityById.get(supply.activity_id) : null;
+  if (parent && parent.special_type === "boardgames_hub") return true;
+  return EQUIPMENT_KEYWORD_RE.test(supply.name || "");
+}
+
+const GROCERY_CATEGORIES = [
+  { key: "food", label: "Comida y Parrilla", Icon: Flame },
+  { key: "drinks", label: "Bebidas y Hielo", Icon: CupSoda },
+  { key: "snacks", label: "Botanas", Icon: Cookie },
+  { key: "home", label: "Desechables y Casa", Icon: Package }
+];
+
+function categorizeGrocery(supply) {
+  const n = (supply?.name || "").toLowerCase();
+  if (/refresco|bebida|hielo|agua|jugo|chesco|cerveza|caf[eé]|te\b/.test(n)) return "drinks";
+  if (/botana|papa|papita|totopo|dip|snack|dulce|galleta|chicharr/.test(n)) return "snacks";
+  if (/plato|cubierto|servilleta|vaso|bolsa|basura|bloqueador|papel|jab[oó]n|toalla/.test(n)) return "home";
+  if (
+    supply?.activity_id !== null ||
+    /carne|hamburguesa|pan|queso|tocino|lechuga|tomate|cebolla|pepinillo|salsa|lim[oó]n|sal\b|carb[oó]n|encendedor|chilaquil|pizza|ceviche|pollo|hot cake/.test(n)
+  ) {
+    return "food";
+  }
+  return "home";
+}
+
+function readCheckedIds() {
+  try {
+    const raw = window.localStorage.getItem(SHOPPING_CHECKED_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeCheckedIds(set) {
+  try {
+    window.localStorage.setItem(SHOPPING_CHECKED_KEY, JSON.stringify(Array.from(set)));
+  } catch {
+    // ignore
+  }
+}
 
 function chromaticTierFromPct(pct) {
   if (pct <= 0) return "stone";
@@ -166,6 +231,9 @@ export default function LogisticsView({
   onToggleCarPassenger,
   onCreateExpense,
   onDeleteExpense,
+  onToggleSupplyClaim,
+  onCreateBasicSupply,
+  onDeleteSupply,
   onRestrictedAttempt,
   onCopySuccess
 }) {
@@ -178,7 +246,13 @@ export default function LogisticsView({
   const [savingCar, setSavingCar] = useState(false);
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedList, setCopiedList] = useState(false);
   const [confirmExpense, setConfirmExpense] = useState(null);
+  const [checkedIds, setCheckedIds] = useState(() => readCheckedIds());
+  const [newGrocery, setNewGrocery] = useState("");
+  const [addingGrocery, setAddingGrocery] = useState(false);
+  const [newEquip, setNewEquip] = useState("");
+  const [addingEquip, setAddingEquip] = useState(false);
   const carFormDirtyRef = useRef(false);
   const lastSyncedCarIdRef = useRef(null);
 
@@ -244,6 +318,136 @@ export default function LogisticsView({
     (bootstrap.users || []).forEach((u) => m.set((u.email || "").toLowerCase(), u.name));
     return m;
   }, [bootstrap.users]);
+
+  const activities = bootstrap.activities || [];
+  const confirmedIds = useMemo(
+    () => new Set(activities.filter((a) => a.decision_status === "confirmed").map((a) => a.id)),
+    [activities]
+  );
+  const activityById = useMemo(() => {
+    const m = new Map();
+    activities.forEach((a) => m.set(a.id, a));
+    return m;
+  }, [activities]);
+
+  const { superSupplies, equipmentSupplies } = useMemo(() => {
+    const relevant = (bootstrap.supplies || []).filter(
+      (s) => s.activity_id === null || confirmedIds.has(s.activity_id)
+    );
+    const superList = [];
+    const equipList = [];
+    relevant.forEach((s) => {
+      if (isEquipmentSupply(s, activityById)) equipList.push(s);
+      else superList.push(s);
+    });
+    return { superSupplies: superList, equipmentSupplies: equipList };
+  }, [bootstrap.supplies, confirmedIds, activityById]);
+
+  const groupedGroceries = useMemo(() => {
+    const map = new Map(GROCERY_CATEGORIES.map((c) => [c.key, []]));
+    superSupplies.forEach((s) => {
+      const cat = categorizeGrocery(s);
+      map.get(cat).push(s);
+    });
+    return GROCERY_CATEGORIES.map((c) => ({ ...c, items: map.get(c.key) })).filter((g) => g.items.length > 0);
+  }, [superSupplies]);
+
+  const checkedCount = useMemo(
+    () => superSupplies.filter((s) => checkedIds.has(s.id)).length,
+    [superSupplies, checkedIds]
+  );
+  const checkedPct = superSupplies.length > 0 ? Math.round((checkedCount / superSupplies.length) * 100) : 0;
+
+  function toggleChecked(id) {
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      writeCheckedIds(next);
+      return next;
+    });
+  }
+
+  async function handleCopyGroceryList() {
+    const lines = ["Lista del Súper · Pusio.26", ""];
+    groupedGroceries.forEach((g) => {
+      lines.push(`${g.label}:`);
+      g.items.forEach((s) => {
+        const mark = checkedIds.has(s.id) ? "✓" : "○";
+        const hint = s.qty_hint ? ` (${s.qty_hint})` : "";
+        lines.push(`  ${mark} ${s.name}${hint}`);
+      });
+      lines.push("");
+    });
+    const text = lines.join("\n").trim();
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+    } catch {
+      ok = false;
+    }
+    if (ok) {
+      setCopiedList(true);
+      if (onCopySuccess) onCopySuccess("Lista del súper copiada");
+      setTimeout(() => setCopiedList(false), 2000);
+    }
+  }
+
+  async function handleAddGrocery(e) {
+    e.preventDefault();
+    if (addingGrocery || !newGrocery.trim()) return;
+    if (isRestricted) {
+      onRestrictedAttempt();
+      return;
+    }
+    setAddingGrocery(true);
+    try {
+      const ok = await onCreateBasicSupply({
+        name: newGrocery.trim(),
+        target_qty: 1,
+        is_non_edible: false,
+        estimated_cost_mxn: 150,
+        activity_id: null
+      });
+      if (ok) setNewGrocery("");
+    } finally {
+      setAddingGrocery(false);
+    }
+  }
+
+  async function handleAddEquip(e) {
+    e.preventDefault();
+    if (addingEquip || !newEquip.trim()) return;
+    if (isRestricted) {
+      onRestrictedAttempt();
+      return;
+    }
+    setAddingEquip(true);
+    try {
+      const ok = await onCreateBasicSupply({
+        name: newEquip.trim(),
+        target_qty: 1,
+        is_non_edible: true,
+        estimated_cost_mxn: 0,
+        activity_id: null
+      });
+      if (ok) setNewEquip("");
+    } finally {
+      setAddingEquip(false);
+    }
+  }
 
   async function handleCarSubmit(e) {
     e.preventDefault();
@@ -674,148 +878,257 @@ export default function LogisticsView({
             </div>
           </div>
 
-          {/* Columna derecha: Desgloses + Historial */}
-          <div className="bento-card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <span className="bento-eyebrow">Detalle del presupuesto</span>
+          {/* Columna derecha: Lista del Súper + Equipo + Historial */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+            {/* Lista visual del Súper */}
+            <div className="bento-card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                <span className="bento-eyebrow">Lista del súper ({superSupplies.length})</span>
+                <button type="button" className="btn btn-sm" onClick={handleCopyGroceryList}>
+                  {copiedList ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedList ? "Copiado" : "Copiar"}
+                </button>
+              </div>
 
-            <details className="sub-disclosure" open>
-              <summary>
-                Qué se aproxima llevar ({(settlement.estimated_items || []).length} artículos &middot; ~${Math.round(settlement.estimated_total_mxn || 0)} MXN)
-              </summary>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10, maxHeight: 240, overflowY: "auto" }}>
-                {(settlement.estimated_items || []).length === 0 ? (
-                  <span style={{ fontSize: "0.78rem", color: "var(--ink-muted)" }}>
-                    Sin insumos estimados todavía.
-                  </span>
+              <div className="shop-progress-bar">
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.76rem", marginBottom: 5 }}>
+                    <span style={{ fontWeight: 600, color: "var(--ink)" }}>
+                      {checkedCount}/{superSupplies.length} en carrito
+                    </span>
+                    <span className="mono" style={{ color: "var(--ink-muted)" }}>{checkedPct}%</span>
+                  </div>
+                  <div className="chromatic-track">
+                    <div
+                      className={`chromatic-fill ${checkedPct === 100 ? "tier-green" : "tier-indigo"}`}
+                      style={{ width: `${checkedPct}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {groupedGroceries.length === 0 ? (
+                  <p className="helper-text" style={{ textAlign: "center", padding: "12px 0" }}>
+                    Sin artículos en la lista del súper.
+                  </p>
                 ) : (
-                  (settlement.estimated_items || []).map((it) => {
-                    const isMine = (it.claimer_emails || []).includes(myEmail);
-                    return (
-                      <div
-                        key={it.id}
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          gap: 10,
-                          fontSize: "0.8rem",
-                          padding: "5px 0",
-                          borderBottom: "1px solid var(--border)"
-                        }}
-                      >
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: isMine ? 600 : 500, color: "var(--ink)" }}>{it.name}</div>
-                          <div style={{ fontSize: "0.72rem", color: "var(--ink-muted)" }}>
-                            {it.source_label} &middot;{" "}
-                            {it.claimers && it.claimers.length > 0
-                              ? `Lleva: ${it.claimers.join(", ")}`
-                              : "Sin asignar"}
-                          </div>
-                        </div>
-                        <span className="mono" style={{ fontWeight: 600, flexShrink: 0 }}>
-                          ~${Math.round(it.estimated_cost_mxn)}
-                        </span>
+                  groupedGroceries.map(({ key, label, Icon, items }) => (
+                    <div key={key} className="shop-cat-group">
+                      <div className="shop-cat-head">
+                        <Icon size={14} aria-hidden="true" />
+                        <span>{label}</span>
+                        <span className="shop-cat-count mono">{items.length}</span>
                       </div>
-                    );
-                  })
+                      {items.map((s) => {
+                        const isChecked = checkedIds.has(s.id);
+                        const parentAct = s.activity_id ? activityById.get(s.activity_id) : null;
+                        const canDelSup =
+                          isAdmin || (!isRestricted && (s.added_by_email || "").toLowerCase() === myEmail);
+                        return (
+                          <div
+                            key={s.id}
+                            role="checkbox"
+                            aria-checked={isChecked}
+                            tabIndex={0}
+                            className={`shop-item-row is-clickable ${isChecked ? "is-checked" : ""}`}
+                            onClick={() => toggleChecked(s.id)}
+                            onKeyDown={(e) => {
+                              if (e.target !== e.currentTarget && e.target.closest("button")) return;
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                toggleChecked(s.id);
+                              }
+                            }}
+                          >
+                            <span className="shop-check-circle" aria-hidden="true">
+                              <Check size={13} strokeWidth={2.6} />
+                            </span>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div className="shop-item-name">{s.name}</div>
+                              {(s.qty_hint || parentAct) && (
+                                <div className="shop-item-sub">{s.qty_hint || parentAct.title}</div>
+                              )}
+                            </div>
+                            {canDelSup && onDeleteSupply && (
+                              <button
+                                type="button"
+                                className="icon-btn icon-btn-compact"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onDeleteSupply(s.id);
+                                }}
+                                aria-label={`Eliminar ${s.name}`}
+                                title="Eliminar"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))
                 )}
               </div>
-            </details>
 
-            <details
-            className="sub-disclosure"
-            onToggle={(e) => {
-              if (!e.currentTarget.open) {
-                carFormDirtyRef.current = false;
-                if (myCar) {
-                  syncCarForm(myCar);
-                } else {
-                  setCarModel("");
-                  setCarSeats("4");
-                  setCarZone("Mérida");
-                  setCarTime("10:30");
-                  setCarNotes("");
-                }
-              }
-            }}
-          >
-              <summary>Desglose por persona ({(settlement.balances || []).length})</summary>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
-                {(settlement.balances || []).map((b) => (
-                  <div key={b.email} style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "4px 10px", fontSize: "0.8rem", padding: "4px 0", borderBottom: "1px solid var(--border)" }}>
-                    <span style={{ minWidth: 0 }}>{b.name}</span>
-                    <span className="mono" style={{ flexShrink: 0 }}>
-                      {b.paid_mxn > 0
-                        ? `Pagó $${Math.round(b.paid_mxn)} (${b.net_balance_mxn >= 0 ? "+" : ""}$${Math.round(b.net_balance_mxn)})`
-                        : (b.claimed_estimated_mxn || 0) > 0
-                        ? `Aprox. $${Math.round(b.claimed_estimated_mxn)}`
-                        : "Sin aportes aún"}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </details>
-
-            <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12 }}>
-              <span className="bento-eyebrow">Historial de gastos reales ({expenses.length})</span>
-              {expenses.length === 0 ? (
-                <div className="empty-state-card" style={{ marginTop: 10, padding: "20px 16px" }}>
-                  <div style={{ fontWeight: 700, fontSize: "0.92rem", color: "var(--ink)" }}>
-                    Sin gastos reales registrados todavía
-                  </div>
-                  <p className="helper-text">
-                    Cuando alguien pague insumos, registra el ticket aquí para calcular quién le paga a quién.
-                  </p>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    style={{ marginTop: 4 }}
-                    onClick={() => (isRestricted ? onRestrictedAttempt() : setExpenseModalOpen(true))}
-                  >
-                    <Plus size={14} /> Registrar primer gasto
+              {onCreateBasicSupply && (
+                <form onSubmit={handleAddGrocery} style={{ display: "flex", gap: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+                  <input
+                    className="input"
+                    placeholder="Agregar al súper..."
+                    value={newGrocery}
+                    onChange={(e) => setNewGrocery(e.target.value)}
+                    maxLength={120}
+                    style={{ flex: 1 }}
+                  />
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={addingGrocery || !newGrocery.trim()}>
+                    <Plus size={14} /> {addingGrocery ? "..." : "Agregar"}
                   </button>
-                </div>
+                </form>
+              )}
+            </div>
+
+            {/* Equipo que traemos nosotros (no se compra) */}
+            <div className="bento-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <span className="bento-eyebrow">Equipo que traemos ({equipmentSupplies.length})</span>
+              {equipmentSupplies.length === 0 ? (
+                <p className="helper-text">Sin equipo pendiente.</p>
               ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
-                  {expenses.map((exp) => {
-                    const canDel = isAdmin || (!isRestricted && (exp.paid_by_email || "").toLowerCase() === myEmail);
-                    const dateLabel = formatShortDate(exp.created_at);
-                    const isPersonal = exp.expense_type === "personal";
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {equipmentSupplies.map((s) => {
+                    const claimers = s.claimers || [];
+                    const isMine = claimers.some((em) => String(em).toLowerCase() === myEmail);
+                    const claimerNames = claimers.map((em) => userByEmail.get(String(em).toLowerCase()) || String(em).split("@")[0]);
+                    const parentAct = s.activity_id ? activityById.get(s.activity_id) : null;
+                    const canDelSup =
+                      isAdmin || (!isRestricted && (s.added_by_email || "").toLowerCase() === myEmail);
                     return (
-                      <div key={exp.id} className="supply-row" style={{ padding: "9px 12px" }}>
+                      <div key={s.id} className="shop-item-row">
+                        <Laptop size={15} style={{ color: "var(--ink-muted)", flexShrink: 0 }} aria-hidden="true" />
                         <div style={{ minWidth: 0, flex: 1 }}>
-                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-                            <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>{exp.title}</span>
-                            <span className={`status-badge ${isPersonal ? "is-muted" : "is-confirmed"}`}>
-                              {isPersonal ? "Personal" : "Comunitario"}
-                            </span>
-                          </div>
-                          <div style={{ fontSize: "0.74rem", color: "var(--ink-muted)", marginTop: 2 }}>
-                            {dateLabel ? `${dateLabel} · ` : ""}
-                            Pagó {userByEmail.get((exp.paid_by_email || "").toLowerCase()) || exp.paid_by_email}
-                            {exp.notes ? ` · ${exp.notes}` : ""}
+                          <div className="shop-item-name">{s.name}</div>
+                          <div className="shop-item-sub">
+                            {parentAct ? parentAct.title : "Casa"} &middot;{" "}
+                            {claimerNames.length > 0 ? claimerNames.join(", ") : "Sin asignar"}
                           </div>
                         </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-                          <span className="mono" style={{ fontWeight: 600, fontSize: "0.85rem" }}>
-                            ${Math.round(exp.amount_mxn)}
-                          </span>
-                          {canDel && (
-                            <button
-                              type="button"
-                              className="icon-btn icon-btn-compact"
-                              onClick={() => setConfirmExpense(exp)}
-                              aria-label="Eliminar gasto"
-                            >
-                              <Trash2 size={13} />
-                            </button>
-                          )}
-                        </div>
+                        {onToggleSupplyClaim && (
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${isMine ? "btn-accent" : ""}`}
+                            style={{ flexShrink: 0 }}
+                            onClick={() => (isRestricted ? onRestrictedAttempt() : onToggleSupplyClaim(s.id))}
+                          >
+                            {isMine ? (
+                              <>
+                                <Check size={13} /> Lo llevo
+                              </>
+                            ) : (
+                              "Yo lo llevo"
+                            )}
+                          </button>
+                        )}
+                        {canDelSup && onDeleteSupply && (
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-compact"
+                            onClick={() => onDeleteSupply(s.id)}
+                            aria-label={`Eliminar ${s.name}`}
+                            title="Eliminar"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </div>
                     );
                   })}
                 </div>
               )}
+
+              {onCreateBasicSupply && (
+                <form onSubmit={handleAddEquip} style={{ display: "flex", gap: 8, paddingTop: 6, borderTop: "1px solid var(--border)" }}>
+                  <input
+                    className="input"
+                    placeholder="Agregar equipo..."
+                    value={newEquip}
+                    onChange={(e) => setNewEquip(e.target.value)}
+                    maxLength={120}
+                    style={{ flex: 1 }}
+                  />
+                  <button type="submit" className="btn btn-sm" disabled={addingEquip || !newEquip.trim()}>
+                    <Plus size={14} /> {addingEquip ? "..." : "Agregar"}
+                  </button>
+                </form>
+              )}
+            </div>
+
+            {/* Desgloses colapsables */}
+            <div className="bento-card" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <details className="sub-disclosure">
+                <summary>Desglose por persona ({(settlement.balances || []).length})</summary>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
+                  {(settlement.balances || []).map((b) => (
+                    <div key={b.email} style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "4px 10px", fontSize: "0.8rem", padding: "4px 0", borderBottom: "1px solid var(--border)" }}>
+                      <span style={{ minWidth: 0 }}>{b.name}</span>
+                      <span className="mono" style={{ flexShrink: 0 }}>
+                        {b.paid_mxn > 0
+                          ? `Pagó $${Math.round(b.paid_mxn)} (${b.net_balance_mxn >= 0 ? "+" : ""}$${Math.round(b.net_balance_mxn)})`
+                          : "Sin pagos"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </details>
+
+              <details className="sub-disclosure" open={expenses.length > 0}>
+                <summary>Historial de gastos ({expenses.length})</summary>
+                {expenses.length === 0 ? (
+                  <p className="helper-text" style={{ marginTop: 8 }}>
+                    Sin tickets registrados todavía.
+                  </p>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
+                    {expenses.map((exp) => {
+                      const canDel = isAdmin || (!isRestricted && (exp.paid_by_email || "").toLowerCase() === myEmail);
+                      const dateLabel = formatShortDate(exp.created_at);
+                      const isPersonal = exp.expense_type === "personal";
+                      return (
+                        <div key={exp.id} className="supply-row" style={{ padding: "9px 12px" }}>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                              <span style={{ fontSize: "0.85rem", fontWeight: 600 }}>{exp.title}</span>
+                              <span className={`status-badge ${isPersonal ? "is-muted" : "is-confirmed"}`}>
+                                {isPersonal ? "Personal" : "Comunitario"}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: "0.74rem", color: "var(--ink-muted)", marginTop: 2 }}>
+                              {dateLabel ? `${dateLabel} · ` : ""}
+                              Pagó {userByEmail.get((exp.paid_by_email || "").toLowerCase()) || exp.paid_by_email}
+                              {exp.notes ? ` · ${exp.notes}` : ""}
+                            </div>
+                          </div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                            <span className="mono" style={{ fontWeight: 600, fontSize: "0.85rem" }}>
+                              ${Math.round(exp.amount_mxn)}
+                            </span>
+                            {canDel && (
+                              <button
+                                type="button"
+                                className="icon-btn icon-btn-compact"
+                                onClick={() => setConfirmExpense(exp)}
+                                aria-label="Eliminar gasto"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </details>
             </div>
           </div>
         </div>
