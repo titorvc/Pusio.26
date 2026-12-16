@@ -2592,5 +2592,37 @@ h1, h2, h3, h4, .brand-mark, .bento-title, .stage-title, .activity-title {
   }
 }
 
+/* 3-State Plan Bento Cards + Lighter Food/Activity Bands */
+.plan-band-lite {
+  padding: 12px 14px;
+  border-radius: 14px;
+}
+
+.activity-card.plan-card-ready {
+  border-color: color-mix(in srgb, var(--prog-green) 42%, var(--border));
+  box-shadow: inset 3px 0 0 var(--prog-green);
+}
+
+.activity-card.plan-card-needs-owner {
+  border-color: color-mix(in srgb, var(--prog-mandarin) 45%, var(--border));
+  box-shadow: inset 3px 0 0 var(--prog-mandarin);
+}
+
+.activity-card.plan-card-proposed {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--surface) 72%, var(--bg-subtle));
+}
+
+.activity-card.plan-card-proposed:hover {
+  background: var(--surface);
+}
+
+.status-badge.is-needs-owner {
+  background: color-mix(in srgb, var(--prog-mandarin) 15%, transparent);
+  color: var(--prog-mandarin);
+  border-color: color-mix(in srgb, var(--prog-mandarin) 35%, transparent);
+}
+
+
 
 
