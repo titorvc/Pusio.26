@@ -2623,6 +2623,53 @@ h1, h2, h3, h4, .brand-mark, .bento-title, .stage-title, .activity-title {
   border-color: color-mix(in srgb, var(--prog-mandarin) 35%, transparent);
 }
 
+/* Smart Bento Grid (0 trailing empty slots for 1, 2, 3, 4, 5, 7... cards) */
+.stage-group {
+  padding: 18px;
+  margin-bottom: 18px;
+}
+
+.plan-smart-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.plan-smart-grid.is-count-1 {
+  grid-template-columns: 1fr;
+}
+
+.plan-smart-grid.is-count-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.plan-smart-grid.is-count-odd > :last-child {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 899px) {
+  .plan-smart-grid.is-count-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .plan-smart-grid.is-count-3 > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 600px) {
+  .stage-group {
+    padding: 14px;
+    margin-bottom: 14px;
+  }
+  .plan-smart-grid,
+  .plan-smart-grid.is-count-3 {
+    grid-template-columns: 1fr;
+  }
+  .plan-smart-grid.is-count-odd > :last-child,
+  .plan-smart-grid.is-count-3 > :last-child {
+    grid-column: auto;
+  }
+}
+
+
 
 
 

@@ -286,6 +286,13 @@ const ActivityCard = React.memo(
     prev.onDragEnd === next.onDragEnd
 );
 
+function getSmartGridClass(count) {
+  if (count === 1) return "bento-grid plan-smart-grid is-count-1";
+  if (count === 3) return "bento-grid plan-smart-grid is-count-3";
+  if (count >= 5 && count % 2 === 1) return "bento-grid plan-smart-grid is-count-odd";
+  return "bento-grid plan-smart-grid is-count-even";
+}
+
 export default function PlanView({
   bootstrap,
   onVoteActivity,
@@ -448,7 +455,7 @@ export default function PlanView({
                     <UtensilsCrossed size={13} /> Comida
                   </span>
                 </div>
-                <div className="bento-grid bento-grid-2">
+                <div className={getSmartGridClass(foodList.length)}>
                   {foodList.map((act) => renderCard(act, true))}
                 </div>
               </div>
@@ -459,7 +466,7 @@ export default function PlanView({
                 <span className="activities-sub-label">
                   <Sparkles size={13} /> Actividades
                 </span>
-                <div className="bento-grid bento-grid-2">
+                <div className={getSmartGridClass(activityList.length)}>
                   {activityList.map((act) => renderCard(act, false))}
                 </div>
               </div>
