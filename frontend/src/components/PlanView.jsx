@@ -10,7 +10,14 @@ import {
   UserPlus,
   ShoppingBag,
   Trash2,
-  X
+  X,
+  Check,
+  Copy,
+  Flame,
+  CupSoda,
+  Cookie,
+  Package,
+  Laptop
 } from "lucide-react";
 import { useBodyScrollLock } from "../lib/useBodyScrollLock";
 
@@ -250,19 +257,80 @@ const ActivityCard = React.memo(
     prev.onDragEnd === next.onDragEnd
 );
 
+const SHOPPING_CHECKED_KEY = "p26_shopping_checked_v1";
+const EQUIPMENT_KEYWORD_RE =
+  /laptop|proyector|bocina|controlador|cable|extensi[oó]n|\busb\b|bal[oó]n|volley|burrito|juego de mesa|coordinaci[oó]n|montaje|equipo o material/i;
+
+function isEquipmentSupply(supply, activityById) {
+  if (!supply) return false;
+  if (supply.is_non_edible) return true;
+  const parent = supply.activity_id ? activityById.get(supply.activity_id) : null;
+  if (parent && parent.special_type === "boardgames_hub") return true;
+  return EQUIPMENT_KEYWORD_RE.test(supply.name || "");
+}
+
+const GROCERY_CATEGORIES = [
+  { key: "food", label: "Comida y Parrilla", Icon: Flame },
+  { key: "drinks", label: "Bebidas y Hielo", Icon: CupSoda },
+  { key: "snacks", label: "Botanas", Icon: Cookie },
+  { key: "home", label: "Desechables y Casa", Icon: Package }
+];
+
+function categorizeGrocery(supply) {
+  const n = (supply?.name || "").toLowerCase();
+  if (/refresco|bebida|hielo|agua|jugo|chesco|cerveza|caf[eé]|te\b/.test(n)) return "drinks";
+  if (/botana|papa|papita|totopo|dip|snack|dulce|galleta|chicharr/.test(n)) return "snacks";
+  if (/plato|cubierto|servilleta|vaso|bolsa|basura|bloqueador|papel|jab[oó]n|toalla/.test(n)) return "home";
+  if (
+    supply?.activity_id !== null ||
+    /carne|hamburguesa|pan|queso|tocino|lechuga|tomate|cebolla|pepinillo|salsa|lim[oó]n|sal\b|carb[oó]n|encendedor|chilaquil|pizza|ceviche|pollo|hot cake/.test(n)
+  ) {
+    return "food";
+  }
+  return "home";
+}
+
+function readCheckedIds() {
+  try {
+    const raw = window.localStorage.getItem(SHOPPING_CHECKED_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeCheckedIds(set) {
+  try {
+    window.localStorage.setItem(SHOPPING_CHECKED_KEY, JSON.stringify(Array.from(set)));
+  } catch {
+    // ignore
+  }
+}
+
+function formatClaimerName(email, userNameByEmail) {
+  const key = String(email || "").toLowerCase();
+  return userNameByEmail.get(key) || key.split("@")[0] || key;
+}
+
 function ShoppingListModal({
   open,
   onClose,
-  supplies,
+  superSupplies,
+  equipmentSupplies,
   activityById,
+  userNameByEmail,
   myEmail,
   isAdmin,
   isRestricted,
   onCreateBasicSupply,
   onDeleteSupply,
+  onToggleSupplyClaim,
   onRestrictedAttempt
 }) {
-  const [filter, setFilter] = useState("all"); // 'all' | 'basics' | 'activities'
+  const [tab, setTab] = useState("super"); // 'super' | 'equipment'
+  const [checkedIds, setCheckedIds] = useState(() => readCheckedIds());
+  const [copied, setCopied] = useState(false);
   const [name, setName] = useState("");
   const [adding, setAdding] = useState(false);
 
@@ -277,9 +345,66 @@ function ShoppingListModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  const basics = useMemo(() => supplies.filter((s) => s.activity_id === null), [supplies]);
-  const actSupplies = useMemo(() => supplies.filter((s) => s.activity_id !== null), [supplies]);
-  const visible = filter === "basics" ? basics : filter === "activities" ? actSupplies : supplies;
+  const groupedGroceries = useMemo(() => {
+    const map = new Map(GROCERY_CATEGORIES.map((c) => [c.key, []]));
+    superSupplies.forEach((s) => {
+      const cat = categorizeGrocery(s);
+      map.get(cat).push(s);
+    });
+    return GROCERY_CATEGORIES.map((c) => ({ ...c, items: map.get(c.key) })).filter((g) => g.items.length > 0);
+  }, [superSupplies]);
+
+  const checkedCount = useMemo(
+    () => superSupplies.filter((s) => checkedIds.has(s.id)).length,
+    [superSupplies, checkedIds]
+  );
+  const checkedPct = superSupplies.length > 0 ? Math.round((checkedCount / superSupplies.length) * 100) : 0;
+
+  function toggleChecked(id) {
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      writeCheckedIds(next);
+      return next;
+    });
+  }
+
+  async function handleCopyList() {
+    const lines = ["Lista del Súper · Pusio.26", ""];
+    groupedGroceries.forEach((g) => {
+      lines.push(`${g.label}:`);
+      g.items.forEach((s) => {
+        const mark = checkedIds.has(s.id) ? "✓" : "○";
+        const hint = s.qty_hint ? ` (${s.qty_hint})` : "";
+        lines.push(`  ${mark} ${s.name}${hint}`);
+      });
+      lines.push("");
+    });
+    const text = lines.join("\n").trim();
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+    } catch {
+      ok = false;
+    }
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  }
 
   if (!open) return null;
 
@@ -292,12 +417,13 @@ function ShoppingListModal({
     }
     if (!name.trim()) return;
     setAdding(true);
+    const isEquip = tab === "equipment";
     try {
       const ok = await onCreateBasicSupply({
         name: name.trim(),
         target_qty: 1,
-        is_non_edible: false,
-        estimated_cost_mxn: 150,
+        is_non_edible: isEquip,
+        estimated_cost_mxn: isEquip ? 0 : 150,
         activity_id: null
       });
       if (ok) setName("");
@@ -316,74 +442,187 @@ function ShoppingListModal({
     >
       <div
         className="modal-panel"
-        style={{ maxWidth: 520, maxHeight: "84dvh", display: "flex", flexDirection: "column", gap: 12 }}
+        style={{ maxWidth: 540, maxHeight: "86dvh", display: "flex", flexDirection: "column", gap: 12 }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-          <h3 id="shopping-list-title" style={{ margin: 0, fontSize: "1.08rem" }}>
-            Lista de compras ({supplies.length})
-          </h3>
+          <div className="segmented" role="tablist" aria-label="Compras y equipo">
+            <button
+              type="button"
+              role="tab"
+              id="shopping-list-title"
+              aria-selected={tab === "super"}
+              className={`segmented-btn ${tab === "super" ? "is-active" : ""}`}
+              onClick={() => setTab("super")}
+            >
+              Súper ({superSupplies.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "equipment"}
+              className={`segmented-btn ${tab === "equipment" ? "is-active" : ""}`}
+              onClick={() => setTab("equipment")}
+            >
+              Equipo ({equipmentSupplies.length})
+            </button>
+          </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Cerrar">
             <X size={16} />
           </button>
         </div>
 
-        <div className="pill-bar">
-          {[
-            { id: "all", label: `Todo (${supplies.length})` },
-            { id: "basics", label: `Casa (${basics.length})` },
-            { id: "activities", label: `Actividades (${actSupplies.length})` }
-          ].map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              className={`filter-chip ${filter === f.id ? "is-active" : ""}`}
-              onClick={() => setFilter(f.id)}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
+        {tab === "super" ? (
+          <>
+            <div className="shop-progress-bar">
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.76rem", marginBottom: 5 }}>
+                  <span style={{ fontWeight: 600, color: "var(--ink)" }}>
+                    {checkedCount}/{superSupplies.length} en carrito
+                  </span>
+                  <span className="mono" style={{ color: "var(--ink-muted)" }}>{checkedPct}%</span>
+                </div>
+                <div className="chromatic-track">
+                  <div
+                    className={`chromatic-fill ${checkedPct === 100 ? "tier-green" : "tier-indigo"}`}
+                    style={{ width: `${checkedPct}%` }}
+                  />
+                </div>
+              </div>
+              <button type="button" className="btn btn-sm" onClick={handleCopyList} style={{ flexShrink: 0 }}>
+                {copied ? <Check size={13} /> : <Copy size={13} />}
+                {copied ? "Copiado" : "Copiar"}
+              </button>
+            </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 6, overflowY: "auto", flex: 1, minHeight: 120 }}>
-          {visible.length === 0 ? (
-            <p className="helper-text" style={{ textAlign: "center", padding: "18px 0" }}>
-              Sin artículos en esta vista.
-            </p>
-          ) : (
-            visible.map((s) => {
-              const parentAct = s.activity_id ? activityById.get(s.activity_id) : null;
-              const canDelete = isAdmin || (!isRestricted && (s.added_by_email || "").toLowerCase() === myEmail);
-              return (
-                <div key={s.id} className="supply-row" style={{ padding: "8px 10px" }}>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: "0.86rem", fontWeight: 600 }}>{s.name}</div>
-                    <div style={{ fontSize: "0.73rem", color: "var(--ink-muted)" }}>
-                      {parentAct ? parentAct.title : "Casa"}
-                      {s.qty_hint ? ` · ${s.qty_hint}` : ""}
+            <div style={{ display: "flex", flexDirection: "column", gap: 14, overflowY: "auto", flex: 1, minHeight: 140, paddingRight: 2 }}>
+              {groupedGroceries.length === 0 ? (
+                <p className="helper-text" style={{ textAlign: "center", padding: "18px 0" }}>
+                  Sin artículos en la lista del súper.
+                </p>
+              ) : (
+                groupedGroceries.map(({ key, label, Icon, items }) => (
+                  <div key={key} className="shop-cat-group">
+                    <div className="shop-cat-head">
+                      <Icon size={14} aria-hidden="true" />
+                      <span>{label}</span>
+                      <span className="shop-cat-count mono">{items.length}</span>
                     </div>
+                    {items.map((s) => {
+                      const isChecked = checkedIds.has(s.id);
+                      const parentAct = s.activity_id ? activityById.get(s.activity_id) : null;
+                      const canDelete =
+                        isAdmin || (!isRestricted && (s.added_by_email || "").toLowerCase() === myEmail);
+                      return (
+                        <div
+                          key={s.id}
+                          role="checkbox"
+                          aria-checked={isChecked}
+                          tabIndex={0}
+                          className={`shop-item-row is-clickable ${isChecked ? "is-checked" : ""}`}
+                          onClick={() => toggleChecked(s.id)}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget && e.target.closest("button")) return;
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              toggleChecked(s.id);
+                            }
+                          }}
+                        >
+                          <span className="shop-check-circle" aria-hidden="true">
+                            <Check size={13} strokeWidth={2.6} />
+                          </span>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="shop-item-name">{s.name}</div>
+                            {(s.qty_hint || parentAct) && (
+                              <div className="shop-item-sub">
+                                {s.qty_hint || parentAct.title}
+                              </div>
+                            )}
+                          </div>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteSupply(s.id);
+                              }}
+                              aria-label={`Eliminar ${s.name}`}
+                              title="Eliminar"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                  {canDelete && (
+                ))
+              )}
+            </div>
+          </>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, overflowY: "auto", flex: 1, minHeight: 140, paddingRight: 2 }}>
+            {equipmentSupplies.length === 0 ? (
+              <p className="helper-text" style={{ textAlign: "center", padding: "18px 0" }}>
+                Sin equipo pendiente por llevar.
+              </p>
+            ) : (
+              equipmentSupplies.map((s) => {
+                const claimers = s.claimers || [];
+                const isMine = claimers.some((em) => String(em).toLowerCase() === myEmail);
+                const claimerNames = claimers.map((em) => formatClaimerName(em, userNameByEmail));
+                const parentAct = s.activity_id ? activityById.get(s.activity_id) : null;
+                const canDelete =
+                  isAdmin || (!isRestricted && (s.added_by_email || "").toLowerCase() === myEmail);
+
+                return (
+                  <div key={s.id} className="shop-item-row">
+                    <Laptop size={16} style={{ color: "var(--ink-muted)", flexShrink: 0 }} aria-hidden="true" />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="shop-item-name">{s.name}</div>
+                      <div className="shop-item-sub">
+                        {parentAct ? parentAct.title : "Casa"} &middot;{" "}
+                        {claimerNames.length > 0 ? `Lleva: ${claimerNames.join(", ")}` : "Sin asignar"}
+                      </div>
+                    </div>
                     <button
                       type="button"
-                      className="icon-btn"
-                      onClick={() => onDeleteSupply(s.id)}
-                      aria-label={`Eliminar ${s.name}`}
-                      title="Eliminar"
+                      className={`btn btn-sm ${isMine ? "btn-accent" : ""}`}
+                      style={{ flexShrink: 0 }}
+                      onClick={() => (isRestricted ? onRestrictedAttempt() : onToggleSupplyClaim(s.id))}
                     >
-                      <Trash2 size={14} />
+                      {isMine ? (
+                        <>
+                          <Check size={13} /> Lo llevo
+                        </>
+                      ) : (
+                        "Yo lo llevo"
+                      )}
                     </button>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
+                    {canDelete && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => onDeleteSupply(s.id)}
+                        aria-label={`Eliminar ${s.name}`}
+                        title="Eliminar"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
 
         <form onSubmit={handleAdd} style={{ display: "flex", gap: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
           <input
             className="input"
-            placeholder="Agregar artículo..."
+            placeholder={tab === "super" ? "Agregar al súper..." : "Agregar equipo que alguien lleve..."}
             value={name}
             onChange={(e) => setName(e.target.value)}
             maxLength={120}
@@ -450,6 +689,14 @@ export default function PlanView({
   const isRestricted = me?.role === "restricted_voter";
 
   const users = bootstrap.users || [];
+  const userNameByEmail = useMemo(() => {
+    const map = new Map();
+    users.forEach((u) => {
+      const em = String(u?.email || "").toLowerCase();
+      if (em) map.set(em, u.name || em.split("@")[0]);
+    });
+    return map;
+  }, [users]);
   const confirmedGuestCount = useMemo(
     () => users.filter((u) => u.attendance === "confirmed").length,
     [users]
@@ -516,10 +763,18 @@ export default function PlanView({
     return m;
   }, [activities]);
 
-  const shoppingSupplies = useMemo(
-    () => (bootstrap.supplies || []).filter((s) => s.activity_id === null || confirmedIds.has(s.activity_id)),
-    [bootstrap.supplies, confirmedIds]
-  );
+  const { superSupplies, equipmentSupplies } = useMemo(() => {
+    const relevant = (bootstrap.supplies || []).filter(
+      (s) => s.activity_id === null || confirmedIds.has(s.activity_id)
+    );
+    const superList = [];
+    const equipList = [];
+    relevant.forEach((s) => {
+      if (isEquipmentSupply(s, activityById)) equipList.push(s);
+      else superList.push(s);
+    });
+    return { superSupplies: superList, equipmentSupplies: equipList };
+  }, [bootstrap.supplies, confirmedIds, activityById]);
 
   return (
     <section>
@@ -594,7 +849,7 @@ export default function PlanView({
             className="btn btn-sm"
             onClick={() => setShoppingOpen(true)}
           >
-            <ShoppingBag size={14} /> Compras ({shoppingSupplies.length})
+            <ShoppingBag size={14} /> Compras ({superSupplies.length})
           </button>
           <button
             type="button"
@@ -738,13 +993,16 @@ export default function PlanView({
       <ShoppingListModal
         open={shoppingOpen}
         onClose={() => setShoppingOpen(false)}
-        supplies={shoppingSupplies}
+        superSupplies={superSupplies}
+        equipmentSupplies={equipmentSupplies}
         activityById={activityById}
+        userNameByEmail={userNameByEmail}
         myEmail={myEmail}
         isAdmin={isAdmin}
         isRestricted={isRestricted}
         onCreateBasicSupply={onCreateBasicSupply}
         onDeleteSupply={onDeleteSupply}
+        onToggleSupplyClaim={onToggleSupplyClaim}
         onRestrictedAttempt={onRestrictedAttempt}
       />
 
