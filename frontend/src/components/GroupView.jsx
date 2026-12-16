@@ -108,66 +108,6 @@ export default function GroupView({
 
   return (
     <section>
-      {subView === "attendance" ? (
-        <>
-          <div className="section-intro">
-            <span className="bento-eyebrow">Asistentes &amp; participación</span>
-            <h2 className="section-title">
-              El Grupo ({confirmedCount}/{users.length} confirmados)
-            </h2>
-            <p className="section-subtitle">
-              Revisa quién va a Chelem, su progreso en los 4 pilares y toca cualquier tarjeta para ver qué lleva y con quién viaja.
-            </p>
-          </div>
-
-          <div className={`next-step-strip ${attendanceStepDone ? "is-done" : ""}`}>
-            <span>
-              {attendanceNeedsConfirm
-                ? "Siguiente paso: confirma tu asistencia para sumarte al plan y calcular cuotas."
-                : !hasCustomRobot
-                ? "Ya estás confirmado. Personaliza tu avatar o abre tu pase para elegir título."
-                : "¡Confirmado! Toca tu tarjeta para ver tu resumen, títulos o descargar tu pase en imagen."}
-            </span>
-            {attendanceNeedsConfirm && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => (isRestricted ? onRestrictedAttempt() : onUpdateAttendance("confirmed"))}
-              >
-                <Check size={14} /> Confirmar asistencia
-              </button>
-            )}
-            {!attendanceNeedsConfirm && !hasCustomRobot && onOpenMyProfile && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={onOpenMyProfile}
-              >
-                Abrir mi pase
-              </button>
-            )}
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="section-intro">
-            <span className="bento-eyebrow">Concurso oficial de mascota</span>
-            <h2 className="section-title">Concurso Pus.io</h2>
-            <p className="section-subtitle">
-              Diseña tu propio Pus.io navideño y vota por tu favorito. Regla: 1 diseño por persona y 1 voto por persona (sin auto-voto).
-            </p>
-          </div>
-
-          <div className={`next-step-strip ${contestStepDone ? "is-done" : ""}`}>
-            <span>
-              {mySubmission ? "Ya postulaste tu diseño" : "Falta postular tu diseño"}
-              {" · "}
-              {myContestVote ? `Ya votaste por ${myContestVote.name}` : "Elige tu favorito y vota"}
-            </span>
-          </div>
-        </>
-      )}
-
       <div className="view-header-row">
         <div className="segmented" role="tablist" aria-label="Subvistas de El Grupo">
           <button
@@ -177,7 +117,7 @@ export default function GroupView({
             className={`segmented-btn ${subView === "attendance" ? "is-active" : ""}`}
             onClick={() => setSubView("attendance")}
           >
-            Asistencia
+            Asistencia ({confirmedCount}/{users.length})
           </button>
           <button
             type="button"
@@ -190,16 +130,24 @@ export default function GroupView({
           </button>
         </div>
 
+        {subView === "attendance" && attendanceNeedsConfirm && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => (isRestricted ? onRestrictedAttempt() : onUpdateAttendance("confirmed"))}
+          >
+            <Check size={14} /> Confirmar asistencia
+          </button>
+        )}
+
         {subView === "contest" && (
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => (isRestricted ? onRestrictedAttempt() : setStudioMode("contest"))}
-            >
-              <Trophy size={15} /> {mySubmission ? "Editar mi Pus.io" : "Postular mi Pus.io"}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => (isRestricted ? onRestrictedAttempt() : setStudioMode("contest"))}
+          >
+            <Trophy size={14} /> {mySubmission ? "Editar mi Pus.io" : "Postular mi Pus.io"}
+          </button>
         )}
       </div>
 

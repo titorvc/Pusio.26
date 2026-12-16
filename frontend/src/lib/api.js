@@ -1,5 +1,6 @@
 const API_BASE = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
-const DEFAULT_TIMEOUT_MS = 10000;
+const DEFAULT_TIMEOUT_MS = 15000;
+const RETRYABLE_STATUSES = new Set([0, 408, 502, 503, 504]);
 
 export class ApiError extends Error {
   constructor(status, detail, { isTimeout = false } = {}) {
@@ -10,10 +11,47 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest(
-  path,
-  { method = "GET", body, token, timeoutMs = DEFAULT_TIMEOUT_MS, signal } = {}
-) {
+let warmupStarted = false;
+
+/**
+ * Dispara un ping silencioso a /api/health para despertar Render en segundo plano
+ * antes de que el usuario termine de iniciar sesión.
+ */
+export function warmUpServer() {
+  if (warmupStarted || typeof fetch !== "function") return;
+  warmupStarted = true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 50000);
+  fetch(`${API_BASE}/api/health`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    signal: controller.signal
+  })
+    .catch(() => {
+      // Silencioso: si falla o se aborta, el bootstrap principal manejará el reintento.
+    })
+    .finally(() => clearTimeout(timer));
+}
+
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ApiError(408, "La petición fue cancelada."));
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new ApiError(408, "La petición fue cancelada."));
+    };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function singleRequest(path, { method, body, token, timeoutMs, signal }) {
   const headers = { Accept: "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -52,7 +90,7 @@ export async function apiRequest(
       throw new ApiError(
         408,
         timedOut
-          ? "La conexión tardó demasiado. Verifica tu red o intenta de nuevo."
+          ? "El servidor tardó demasiado en responder. Intenta de nuevo."
           : "La petición fue cancelada.",
         { isTimeout: timedOut }
       );
@@ -62,6 +100,7 @@ export async function apiRequest(
     clearTimeout(timer);
     if (signal) signal.removeEventListener("abort", onExternalAbort);
   }
+
   let parsed = null;
   try {
     parsed = text ? JSON.parse(text) : null;
@@ -85,4 +124,35 @@ export async function apiRequest(
     throw new ApiError(res.status, detail);
   }
   return parsed;
+}
+
+export async function apiRequest(
+  path,
+  {
+    method = "GET",
+    body,
+    token,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    signal,
+    retries = 0,
+    retryDelayMs = 1800,
+    onRetry
+  } = {}
+) {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await singleRequest(path, { method, body, token, timeoutMs, signal });
+    } catch (err) {
+      const canRetry =
+        attempt < retries &&
+        !signal?.aborted &&
+        err instanceof ApiError &&
+        RETRYABLE_STATUSES.has(err.status);
+      if (!canRetry) throw err;
+      attempt += 1;
+      if (typeof onRetry === "function") onRetry(attempt, err);
+      await sleep(retryDelayMs * attempt, signal);
+    }
+  }
 }

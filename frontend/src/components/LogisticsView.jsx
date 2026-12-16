@@ -327,38 +327,8 @@ export default function LogisticsView({
   const balanceColor =
     netAmt > 0 ? "var(--prog-green)" : netAmt < 0 ? "var(--prog-ruby)" : "var(--ink)";
 
-  const carsNextStep = myCar
-    ? `Conduces tu ${myCar.vehicle_name || "Auto"} (${(myCar.passengers || []).length}/${myCar.seats} lugares ocupados).`
-    : passengerCar
-    ? `Tienes asiento con ${passengerCar.driver_name} (${passengerCar.departure_zone || "Por confirmar"} · ${passengerCar.departure_time || "Por confirmar"}).`
-    : "Siguiente paso: elige un coche con cupo libre o registra el tuyo abajo.";
-
   return (
     <section>
-      <div className="section-intro">
-        <span className="bento-eyebrow">
-          {mobileSub === "cars" ? "Caravana Mérida → Chelem" : "Cuentas claras · Splitwise"}
-        </span>
-        <h2 className="section-title">
-          {mobileSub === "cars" ? "Coches y lugares" : "Gastos y liquidación"}
-        </h2>
-        <p className="section-subtitle">
-          {mobileSub === "cars"
-            ? "Organiza quién maneja y en qué coche viajas. Si tienes auto disponible, regístralo abajo."
-            : "Registra tus tickets de compra para dividir el gasto real entre los asistentes."}
-        </p>
-      </div>
-
-      <div className={`next-step-strip ${mobileSub === "cars" && (myCar || passengerCar) ? "is-done" : ""}`}>
-        {mobileSub === "cars" ? (
-          <span>{carsNextStep}</span>
-        ) : (
-          <span>
-            Balance actual: <strong className="mono">{balanceHeadline}</strong>. Cuando compres insumos para el grupo, súbelos en «+ Registrar gasto».
-          </span>
-        )}
-      </div>
-
       <div className="view-header-row">
         <div className="segmented" role="tablist" aria-label="Subvistas de Logística">
           <button
@@ -419,17 +389,14 @@ export default function LogisticsView({
       {mobileSub === "cars" ? (
         <div className="bento-grid" style={{ gap: 16 }}>
           {/* Barra compacta de ocupación */}
-          <div className="bento-card" style={{ padding: 16 }}>
+          <div className="bento-card" style={{ padding: 14 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: "4px 12px", fontSize: "0.82rem", color: "var(--ink-secondary)", marginBottom: 8 }}>
-              <div>
-                <span className="bento-eyebrow" style={{ display: "block" }}>Ocupación total de la caravana</span>
-                <span>
-                  <strong className="mono" style={{ color: "var(--ink)" }}>
-                    {seatStats.takenSeats} de {seatStats.totalSeats} asientos ocupados
-                  </strong>{" "}
-                  ({cars.length} {cars.length === 1 ? "coche" : "coches"})
-                </span>
-              </div>
+              <span>
+                <strong className="mono" style={{ color: "var(--ink)" }}>
+                  {seatStats.takenSeats}/{seatStats.totalSeats} asientos
+                </strong>{" "}
+                &middot; {cars.length} {cars.length === 1 ? "coche" : "coches"}
+              </span>
               <span className="mono" style={{ fontWeight: 700, fontSize: "0.78rem", color: "var(--ink)" }}>
                 {seatStats.freeSeats} {seatStats.freeSeats === 1 ? "libre" : "libres"}
               </span>
@@ -492,11 +459,7 @@ export default function LogisticsView({
                         </div>
                       </div>
 
-                      {isDriver ? (
-                        <span className="helper-text" style={{ textAlign: "right", flexShrink: 0, maxWidth: 130 }}>
-                          Eres conductor · Edita tu coche abajo
-                        </span>
-                      ) : (
+                      {isDriver ? null : (
                         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 4, flexShrink: 0 }}>
                           <button
                             type="button"
@@ -506,18 +469,13 @@ export default function LogisticsView({
                               blockedByOwnCar
                                 ? "Ya conduces tu propio coche"
                                 : isFullForNew
-                                ? "Este coche ya no tiene lugares libres"
+                                ? "Sin lugares libres"
                                 : undefined
                             }
                             onClick={() => (isRestricted ? onRestrictedAttempt() : onToggleCarPassenger(car.id))}
                           >
                             {isPassenger ? "Bajarme" : freeSeats === 0 ? "Lleno" : "Subirme"}
                           </button>
-                          {blockedByOwnCar && (
-                            <span className="field-hint" style={{ textAlign: "right" }}>
-                              Ya conduces tu propio coche
-                            </span>
-                          )}
                         </div>
                       )}
                     </div>
@@ -561,10 +519,7 @@ export default function LogisticsView({
               }
             }}
           >
-            <summary>Ofrecer o actualizar mi coche</summary>
-            <p className="helper-text" style={{ marginTop: 6 }}>
-              Configura vehículo, asientos, punto de salida y notas.
-            </p>
+            <summary>Mi coche</summary>
             <form onSubmit={handleCarSubmit} style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
               <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(135px, 165px)", gap: 8 }}>
                 <div className="field-group">
@@ -645,12 +600,9 @@ export default function LogisticsView({
                   maxLength={200}
                 />
               </div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginTop: 2 }}>
-                <span className="helper-text">
-                  Conductor VIP: exento de gasolina del trayecto y voto de oro en desempates.
-                </span>
+              <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 2 }}>
                 <button type="submit" className="btn btn-primary" disabled={savingCar}>
-                  {savingCar ? "Guardando..." : "Guardar mi coche"}
+                  {savingCar ? "Guardando..." : "Guardar coche"}
                 </button>
               </div>
             </form>
@@ -662,50 +614,33 @@ export default function LogisticsView({
           {/* Columna izquierda: Balance personal + Quién le paga a quién */}
           <div className="bento-card" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             <div style={{ padding: 18, borderRadius: 13, background: "var(--bg-subtle)", border: "1px solid var(--border)" }}>
-              <span className="bento-eyebrow">Tu balance actual</span>
+              <span className="bento-eyebrow">Tu balance</span>
               <div className="bento-kpi mono" style={{ marginTop: 4, color: balanceColor }}>
                 {balanceHeadline}
               </div>
-              <p className="helper-text" style={{ marginTop: 4 }}>
-                Calculado con los gastos reales comunitarios
-              </p>
               <div style={{ fontSize: "0.78rem", color: "var(--ink-secondary)", marginTop: 6 }}>
-                Pagaste <strong className="mono">${Math.round(myBalance.paid_mxn || 0)}</strong> &middot; Cuota real{" "}
+                Pagaste <strong className="mono">${Math.round(myBalance.paid_mxn || 0)}</strong> &middot; Cuota{" "}
                 <strong className="mono">${Math.round(myBalance.fair_share_mxn || 0)}</strong>
               </div>
-              {(myBalance.claimed_estimated_mxn || 0) > 0 && (
-                <div style={{ fontSize: "0.78rem", color: "var(--ink-secondary)", marginTop: 4 }}>
-                  Tus aportes aproximados:{" "}
-                  <strong className="mono">~${Math.round(myBalance.claimed_estimated_mxn)} MXN</strong>
-                </div>
-              )}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
                 <div>
-                  <span style={{ fontSize: "0.72rem", color: "var(--ink-muted)", display: "block" }}>Estimado / persona</span>
+                  <span style={{ fontSize: "0.72rem", color: "var(--ink-muted)", display: "block" }}>Estimado / pers.</span>
                   <strong className="mono" style={{ fontSize: "1.05rem" }}>
                     ${Math.round(settlement.estimated_per_person_mxn)} MXN
                   </strong>
                 </div>
                 <div>
-                  <span style={{ fontSize: "0.72rem", color: "var(--ink-muted)", display: "block" }}>Real / persona</span>
+                  <span style={{ fontSize: "0.72rem", color: "var(--ink-muted)", display: "block" }}>Real / pers.</span>
                   <strong className="mono" style={{ fontSize: "1.05rem" }}>
                     ${Math.round(settlement.real_per_person_mxn)} MXN
                   </strong>
                 </div>
               </div>
-              <p className="field-hint" style={{ marginTop: 8 }}>
-                Estimado: proyección de insumos aprobados. Real: tickets ya registrados.
-              </p>
             </div>
 
             <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, marginBottom: 10 }}>
-                <div>
-                  <span className="bento-eyebrow">Quién le paga a quién</span>
-                  <p className="helper-text" style={{ marginTop: 2 }}>
-                    Transferencias mínimas sugeridas para quedar a mano
-                  </p>
-                </div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 10 }}>
+                <span className="bento-eyebrow">Quién le paga a quién</span>
                 <button
                   type="button"
                   className="btn btn-sm"

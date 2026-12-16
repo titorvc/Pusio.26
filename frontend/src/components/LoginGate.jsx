@@ -51,13 +51,10 @@ export default function LoginGate({ theme, onToggleTheme, errorMessage }) {
         </button>
 
         <div className="login-minimal-head">
-          <span className="bento-eyebrow">Posada Chelem &middot; 19 Dic 2026</span>
+          <span className="bento-eyebrow">Chelem &middot; 19 Dic 2026</span>
           <h1 className="brand-mark login-minimal-brand">
             Pusio<span className="brand-dot">.26</span>
           </h1>
-          <p className="login-minimal-desc">
-            Organiza el itinerario por votación, aparta qué llevar, coordina coches y divide gastos en Chelem Puerto.
-          </p>
         </div>
 
         {displayError && (
@@ -82,7 +79,7 @@ export default function LoginGate({ theme, onToggleTheme, errorMessage }) {
         </button>
 
         <p className="login-minimal-footnote">
-          Acceso exclusivo con tu cuenta Google de invitado.
+          Solo invitados autorizados.
         </p>
       </div>
     </div>

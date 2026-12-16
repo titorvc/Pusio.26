@@ -4,24 +4,24 @@ import { useBodyScrollLock } from "../lib/useBodyScrollLock";
 
 const GUIDE_ITEMS = [
   {
-    icon: Users,
-    title: "1. Confirma tu asistencia (El Grupo)",
-    body: "Confirma si vas, revisa quiénes asisten y personaliza o postula tu avatar Pus.io."
-  },
-  {
     icon: ThumbsUp,
-    title: "2. Vota el plan y elige insumos (Plan)",
-    body: "Con 5 votos netos a favor una idea se confirma. Toca cualquier actividad para ver detalles o marcar «Yo lo llevo»."
-  },
-  {
-    icon: CarFront,
-    title: "3. Aparta coche y registra gastos (Logística)",
-    body: "Súbete a un coche de salida desde Mérida o registra tus compras para que Splitwise divida la cuenta."
+    title: "1. Vota el Plan",
+    body: "5 votos netos confirman una actividad."
   },
   {
     icon: UserCheck,
-    title: "4. Revisa y comparte tu pase (Tu nombre arriba)",
-    body: "Toca tu nombre en la barra superior para ver qué llevas, elegir título y descargar tu resumen en imagen."
+    title: "2. Elige un rol",
+    body: "Toca «Me encargo» en una actividad confirmada (ej. parrilla o juegos)."
+  },
+  {
+    icon: CarFront,
+    title: "3. Coche y gastos",
+    body: "Aparta lugar en Logística y revisa tu cuota."
+  },
+  {
+    icon: Users,
+    title: "4. Confirma asistencia",
+    body: "Confirma en El Grupo y personaliza tu Pus.io."
   }
 ];
 

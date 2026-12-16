@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef, lazy, Suspense } from "react";
 import { ShieldAlert } from "lucide-react";
 import { supabase, signOut } from "./lib/supabase";
-import { apiRequest } from "./lib/api";
+import { apiRequest, warmUpServer } from "./lib/api";
 import { applyTheme, getInitialTheme } from "./lib/theme";
 import { fetchChelemWeather } from "./lib/weather";
 import {
@@ -73,6 +73,39 @@ function ModalSuspenseFallback({ label = "Cargando..." }) {
 }
 
 const WELCOME_STORAGE_KEY = "p26_welcome_seen_v1";
+const BOOTSTRAP_CACHE_PREFIX = "p26_bootstrap_cache_v1:";
+
+function readBootstrapCache(email) {
+  if (!email) return null;
+  try {
+    const raw = window.localStorage.getItem(`${BOOTSTRAP_CACHE_PREFIX}${email.toLowerCase()}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && parsed.me ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeBootstrapCache(data) {
+  const email = data?.me?.email;
+  if (!email) return;
+  try {
+    window.localStorage.setItem(`${BOOTSTRAP_CACHE_PREFIX}${email.toLowerCase()}`, JSON.stringify(data));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function clearBootstrapCache() {
+  try {
+    Object.keys(window.localStorage).forEach((k) => {
+      if (k.startsWith(BOOTSTRAP_CACHE_PREFIX)) window.localStorage.removeItem(k);
+    });
+  } catch {
+    // ignore
+  }
+}
 
 export default function App() {
   const [theme, setTheme] = useState(getInitialTheme);
@@ -81,6 +114,7 @@ export default function App() {
   const [authError, setAuthError] = useState("");
   const [bootstrap, setBootstrap] = useState(null);
   const [loadingData, setLoadingData] = useState(false);
+  const [wakingServer, setWakingServer] = useState(false);
   const [activeTab, setActiveTab] = useState("plan");
   const [profileOpen, setProfileOpen] = useState(false);
   const [robotStudioOpen, setRobotStudioOpen] = useState(false);
@@ -110,6 +144,10 @@ export default function App() {
     applyTheme(theme, false);
   }, [theme]);
 
+  useEffect(() => {
+    warmUpServer();
+  }, []);
+
   const isAuthenticated = Boolean(session && bootstrap);
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -124,6 +162,7 @@ export default function App() {
 
   const clearLocalAuthSession = useCallback(async () => {
     lastLoadedTokenRef.current = "";
+    clearBootstrapCache();
     try {
       Object.keys(window.localStorage).forEach((k) => {
         if (k.startsWith("sb-")) window.localStorage.removeItem(k);
@@ -194,12 +233,23 @@ export default function App() {
 
   const loadBootstrap = useCallback(async (accessToken, { silent = false, expectedSeq = null } = {}) => {
     if (!accessToken) return;
+    let wakeTimer = null;
     if (!silent) {
       setLoadingData(true);
+      setWakingServer(false);
       setAuthError("");
+      wakeTimer = setTimeout(() => setWakingServer(true), 3500);
     }
     try {
-      const data = await apiRequest("/api/bootstrap", { token: accessToken, timeoutMs: 10000 });
+      const data = await apiRequest("/api/bootstrap", {
+        token: accessToken,
+        timeoutMs: 45000,
+        retries: 2,
+        retryDelayMs: 2000,
+        onRetry: () => {
+          if (!silent) setWakingServer(true);
+        }
+      });
       if (
         expectedSeq !== null &&
         (expectedSeq !== mutationSeqRef.current || inFlightMutationsRef.current > 0)
@@ -207,6 +257,7 @@ export default function App() {
         return;
       }
       setBootstrap(data);
+      writeBootstrapCache(data);
     } catch (err) {
       const msg = err.detail || "No se pudo verificar tu sesión en el servidor.";
       if (err.status === 401 || err.status === 403) {
@@ -222,16 +273,29 @@ export default function App() {
         if (!silent) showToast(msg);
       }
     } finally {
-      if (!silent) setLoadingData(false);
+      if (wakeTimer) clearTimeout(wakeTimer);
+      if (!silent) {
+        setLoadingData(false);
+        setWakingServer(false);
+      }
     }
   }, [clearLocalAuthSession, showToast]);
 
   useEffect(() => {
     const tok = session?.access_token || "";
+    const sessionEmail = session?.user?.email || "";
     if (tok) {
       if (tok !== lastLoadedTokenRef.current) {
         lastLoadedTokenRef.current = tok;
-        const hasBootstrap = Boolean(bootstrapRef.current);
+        let hasBootstrap = Boolean(bootstrapRef.current);
+        if (!hasBootstrap && sessionEmail) {
+          const cached = readBootstrapCache(sessionEmail);
+          if (cached) {
+            setBootstrap(cached);
+            bootstrapRef.current = cached;
+            hasBootstrap = true;
+          }
+        }
         loadBootstrap(
           tok,
           hasBootstrap
@@ -385,9 +449,16 @@ export default function App() {
     if (session && loadingData) {
       return (
         <div className="login-gate-wrap">
-          <span className="mono" style={{ fontSize: "0.85rem", color: "var(--ink-muted)" }}>
-            Conectando con Pusio.26...
-          </span>
+          <div style={{ textAlign: "center", display: "flex", flexDirection: "column", gap: 6 }}>
+            <span className="mono" style={{ fontSize: "0.86rem", color: "var(--ink)" }}>
+              {wakingServer ? "Despertando servidor..." : "Conectando con Pusio.26..."}
+            </span>
+            {wakingServer && (
+              <span style={{ fontSize: "0.78rem", color: "var(--ink-muted)" }}>
+                Tarda ~20 s tras estar en reposo
+              </span>
+            )}
+          </div>
         </div>
       );
     }

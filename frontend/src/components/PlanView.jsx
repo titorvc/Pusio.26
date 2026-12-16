@@ -1,5 +1,18 @@
-import React, { useState, useMemo, useRef, useCallback, lazy, Suspense } from "react";
-import { Plus, ThumbsUp, ThumbsDown, Check, UtensilsCrossed, Sparkles, GripVertical } from "lucide-react";
+import React, { useState, useMemo, useCallback, useEffect, lazy, Suspense } from "react";
+import {
+  Plus,
+  ThumbsUp,
+  ThumbsDown,
+  UtensilsCrossed,
+  Sparkles,
+  GripVertical,
+  UserCheck,
+  UserPlus,
+  ShoppingBag,
+  Trash2,
+  X
+} from "lucide-react";
+import { useBodyScrollLock } from "../lib/useBodyScrollLock";
 
 const ProposeModal = lazy(() => import("./ProposeModal"));
 const ActivityDrawer = lazy(() => import("./ActivityDrawer"));
@@ -16,11 +29,9 @@ class PlanChunkErrorBoundary extends React.Component {
     if (this.state.hasError) {
       return (
         <div className="overlay-backdrop" role="alertdialog" aria-modal="true" onClick={this.props.onClose}>
-          <div className="modal-panel" style={{ maxWidth: 380, textAlign: "center" }} onClick={(e) => e.stopPropagation()}>
-            <span className="bento-eyebrow">Error de carga</span>
-            <h3 style={{ margin: "2px 0 0", fontSize: "1.05rem" }}>No se pudo cargar este panel</h3>
-            <p className="helper-text">Verifica tu conexión o recarga la página.</p>
-            <div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}>
+          <div className="modal-panel" style={{ maxWidth: 360, textAlign: "center" }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: 0, fontSize: "1.02rem" }}>No se pudo cargar este panel</h3>
+            <div style={{ display: "flex", gap: 8, justifyContent: "center", marginTop: 10 }}>
               <button type="button" className="btn btn-primary btn-sm" onClick={() => this.setState({ hasError: false })}>
                 Reintentar
               </button>
@@ -39,10 +50,46 @@ class PlanChunkErrorBoundary extends React.Component {
 function PlanLazyFallback({ label, isDrawer = false }) {
   return (
     <div className={isDrawer ? "drawer-backdrop" : "overlay-backdrop"} role="status" aria-live="polite" aria-label={label}>
-      <div className="modal-panel" style={{ maxWidth: 260, textAlign: "center", margin: "auto" }}>
+      <div className="modal-panel" style={{ maxWidth: 240, textAlign: "center", margin: "auto" }}>
         <span className="mono" style={{ fontSize: "0.84rem", color: "var(--ink-muted)" }}>{label}</span>
       </div>
     </div>
+  );
+}
+
+function ProgressRing({ pct, colorVar }) {
+  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+  const r = 19;
+  const c = 2 * Math.PI * r;
+  const offset = c - (clamped / 100) * c;
+  return (
+    <svg className="plan-ring-svg" width="46" height="46" viewBox="0 0 46 46" aria-hidden="true">
+      <circle cx="23" cy="23" r={r} fill="none" stroke="var(--border)" strokeWidth="4" />
+      <circle
+        cx="23"
+        cy="23"
+        r={r}
+        fill="none"
+        stroke={colorVar}
+        strokeWidth="4"
+        strokeLinecap="round"
+        strokeDasharray={c}
+        strokeDashoffset={offset}
+        transform="rotate(-90 23 23)"
+      />
+      <text
+        x="23"
+        y="23"
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize="10.5"
+        fontWeight="700"
+        fill="var(--ink)"
+        className="mono"
+      >
+        {clamped}%
+      </text>
+    </svg>
   );
 }
 
@@ -52,43 +99,27 @@ const ActivityCard = React.memo(
     isFood,
     canMove,
     myEmail,
+    isRestricted,
     onDragStart,
     onDragEnd,
     onSelect,
-    onVote
+    onVote,
+    onToggleResponsible,
+    onRestrictedAttempt
   }) {
     const hasUp = (act.votes || []).some((em) => String(em).toLowerCase() === myEmail);
     const hasDown = (act.downvotes || []).some((em) => String(em).toLowerCase() === myEmail);
     const isConfirmed = act.decision_status === "confirmed";
     const netVotes = Math.max(0, (act.votes || []).length - (act.downvotes || []).length);
     const quorumTarget = act.quorum_target || 5;
-    const actSupplies = act.supplies || [];
-    const coveredCount = actSupplies.filter(
-      (s) => (s.claimers || []).length >= (s.target_qty || 1)
-    ).length;
-    const barPct = isConfirmed
-      ? actSupplies.length === 0
-        ? 100
-        : Math.round(act.supply_coverage_pct ?? 0)
-      : netVotes <= 0
-      ? 0
-      : Math.min(100, Math.round((netVotes / quorumTarget) * 100));
-    const barLabel = isConfirmed
-      ? actSupplies.length > 0
-        ? `Insumos: ${coveredCount}/${actSupplies.length} cubiertos`
-        : "Confirmada · Sin insumos pendientes"
-      : `Quórum: ${netVotes} de ${quorumTarget} votos netos`;
-    const barTitle = isConfirmed
-      ? actSupplies.length === 0
-        ? "Confirmada · Lista sin insumos pendientes"
-        : `Insumos cubiertos: ${barPct}% (${coveredCount}/${actSupplies.length})`
-      : `Votos: ${netVotes}/${quorumTarget}`;
+    const votePct = netVotes <= 0 ? 0 : Math.min(100, Math.round((netVotes / quorumTarget) * 100));
+    const isMyResp = Boolean(act.responsible_email && act.responsible_email.toLowerCase() === myEmail);
 
     return (
       <article
         role="button"
         tabIndex={0}
-        aria-label={`Ver detalles de ${act.title}`}
+        aria-label={act.title}
         className={`activity-card ${isFood && isConfirmed ? "is-food-confirmed" : ""} ${canMove ? "is-draggable" : ""}`}
         draggable={canMove}
         onDragStart={(e) => {
@@ -114,12 +145,11 @@ const ActivityCard = React.memo(
       >
         <div className="activity-card-top">
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
               {canMove && (
                 <GripVertical
                   size={14}
                   style={{ color: "var(--ink-muted)", flexShrink: 0 }}
-                  title="Arrastra o abre para mover horario"
                   aria-hidden="true"
                 />
               )}
@@ -131,17 +161,12 @@ const ActivityCard = React.memo(
                 <span className="status-badge is-confirmed">Confirmada</span>
               ) : (
                 <span className="status-badge is-proposed">
-                  En votación &middot; {netVotes}/{quorumTarget}
+                  {netVotes}/{quorumTarget} votos
                 </span>
-              )}
-              {!isConfirmed && act.auto_confirm_locked && (
-                <span className="status-badge is-review">En revisión</span>
-              )}
-              {act.responsible_name && (
-                <span>Encargado: {act.responsible_name}</span>
               )}
             </div>
           </div>
+
           <div
             className="vote-pair"
             onClick={(e) => e.stopPropagation()}
@@ -170,37 +195,45 @@ const ActivityCard = React.memo(
           </div>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-              fontSize: "0.73rem",
-              color: "var(--ink-secondary)"
-            }}
-          >
-            <span>{barLabel}</span>
-            {(actSupplies.length > 0 || !isConfirmed) && (
-              <span className="mono" style={{ fontWeight: 600 }}>
-                {barPct}%
-              </span>
-            )}
-          </div>
-          <div className="chromatic-track" title={barTitle}>
+        {!isConfirmed ? (
+          <div className="chromatic-track" title={`Votos: ${netVotes}/${quorumTarget}`}>
             <div
               className={`chromatic-fill tier-${act.chromatic_tier}`}
-              style={{ width: `${barPct}%` }}
+              style={{ width: `${votePct}%` }}
             />
           </div>
-        </div>
+        ) : (
+          <div
+            className="responsible-row"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+          >
+            {act.responsible_name ? (
+              <span className={`responsible-pill ${isMyResp ? "is-me" : ""}`}>
+                <UserCheck size={13} />
+                <span>{act.responsible_name}</span>
+              </span>
+            ) : (
+              <span className="responsible-pill is-missing">Sin encargado</span>
+            )}
 
-        <div className="card-footer-hint">
-          <span>
-            Toca para ver detalles{actSupplies.length ? ` e insumos (${actSupplies.length})` : ""} &rsaquo;
-          </span>
-        </div>
+            {(!act.responsible_name || isMyResp) && (
+              <button
+                type="button"
+                className={`btn btn-sm ${isMyResp ? "" : "btn-accent"}`}
+                onClick={() => (isRestricted ? onRestrictedAttempt() : onToggleResponsible(act.id))}
+              >
+                {isMyResp ? (
+                  "Soltar"
+                ) : (
+                  <>
+                    <UserPlus size={13} /> Me encargo
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+        )}
       </article>
     );
   },
@@ -209,37 +242,173 @@ const ActivityCard = React.memo(
     prev.isFood === next.isFood &&
     prev.canMove === next.canMove &&
     prev.myEmail === next.myEmail &&
+    prev.isRestricted === next.isRestricted &&
     prev.onVote === next.onVote &&
     prev.onSelect === next.onSelect &&
+    prev.onToggleResponsible === next.onToggleResponsible &&
     prev.onDragStart === next.onDragStart &&
     prev.onDragEnd === next.onDragEnd
 );
 
+function ShoppingListModal({
+  open,
+  onClose,
+  supplies,
+  activityById,
+  myEmail,
+  isAdmin,
+  isRestricted,
+  onCreateBasicSupply,
+  onDeleteSupply,
+  onRestrictedAttempt
+}) {
+  const [filter, setFilter] = useState("all"); // 'all' | 'basics' | 'activities'
+  const [name, setName] = useState("");
+  const [adding, setAdding] = useState(false);
+
+  useBodyScrollLock(open);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  const basics = useMemo(() => supplies.filter((s) => s.activity_id === null), [supplies]);
+  const actSupplies = useMemo(() => supplies.filter((s) => s.activity_id !== null), [supplies]);
+  const visible = filter === "basics" ? basics : filter === "activities" ? actSupplies : supplies;
+
+  if (!open) return null;
+
+  async function handleAdd(e) {
+    e.preventDefault();
+    if (adding) return;
+    if (isRestricted) {
+      onRestrictedAttempt();
+      return;
+    }
+    if (!name.trim()) return;
+    setAdding(true);
+    try {
+      const ok = await onCreateBasicSupply({
+        name: name.trim(),
+        target_qty: 1,
+        is_non_edible: false,
+        estimated_cost_mxn: 150,
+        activity_id: null
+      });
+      if (ok) setName("");
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  return (
+    <div
+      className="overlay-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="shopping-list-title"
+      onClick={onClose}
+    >
+      <div
+        className="modal-panel"
+        style={{ maxWidth: 520, maxHeight: "84dvh", display: "flex", flexDirection: "column", gap: 12 }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+          <h3 id="shopping-list-title" style={{ margin: 0, fontSize: "1.08rem" }}>
+            Lista de compras ({supplies.length})
+          </h3>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Cerrar">
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="pill-bar">
+          {[
+            { id: "all", label: `Todo (${supplies.length})` },
+            { id: "basics", label: `Casa (${basics.length})` },
+            { id: "activities", label: `Actividades (${actSupplies.length})` }
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`filter-chip ${filter === f.id ? "is-active" : ""}`}
+              onClick={() => setFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, overflowY: "auto", flex: 1, minHeight: 120 }}>
+          {visible.length === 0 ? (
+            <p className="helper-text" style={{ textAlign: "center", padding: "18px 0" }}>
+              Sin artículos en esta vista.
+            </p>
+          ) : (
+            visible.map((s) => {
+              const parentAct = s.activity_id ? activityById.get(s.activity_id) : null;
+              const canDelete = isAdmin || (!isRestricted && (s.added_by_email || "").toLowerCase() === myEmail);
+              return (
+                <div key={s.id} className="supply-row" style={{ padding: "8px 10px" }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: "0.86rem", fontWeight: 600 }}>{s.name}</div>
+                    <div style={{ fontSize: "0.73rem", color: "var(--ink-muted)" }}>
+                      {parentAct ? parentAct.title : "Casa"}
+                      {s.qty_hint ? ` · ${s.qty_hint}` : ""}
+                    </div>
+                  </div>
+                  {canDelete && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => onDeleteSupply(s.id)}
+                      aria-label={`Eliminar ${s.name}`}
+                      title="Eliminar"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <form onSubmit={handleAdd} style={{ display: "flex", gap: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+          <input
+            className="input"
+            placeholder="Agregar artículo..."
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={120}
+            style={{ flex: 1 }}
+          />
+          <button type="submit" className="btn btn-primary btn-sm" disabled={adding || !name.trim()}>
+            <Plus size={14} /> {adding ? "..." : "Agregar"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 const STAGES = [
-  { key: "stage0", label: "Sábado Mediodía", sub: "Almuerzo & Llegada", defaultTime: "12:30" },
-  { key: "stage1", label: "Sábado Tarde", sub: "Playa & Ambiente", defaultTime: "16:00" },
+  { key: "stage0", label: "Sábado Mediodía", sub: "Llegada", defaultTime: "12:30" },
+  { key: "stage1", label: "Sábado Tarde", sub: "Playa", defaultTime: "16:00" },
   { key: "stage2", label: "Sábado Noche", sub: "Cena & Juegos", defaultTime: "19:30" },
   { key: "stage2b", label: "Sábado Madrugada", sub: "After", defaultTime: "23:30" },
-  { key: "stage3", label: "Domingo Mañana", sub: "Desayuno & Alberca", defaultTime: "10:00" }
+  { key: "stage3", label: "Domingo Mañana", sub: "Desayuno", defaultTime: "10:00" }
 ];
-
-function chromaticTierFromPct(pct) {
-  if (pct <= 0) return "stone";
-  if (pct < 25) return "green";
-  if (pct < 50) return "mandarin";
-  if (pct < 75) return "indigo";
-  if (pct < 100) return "gold";
-  return "ruby";
-}
 
 function isFoodActivity(act) {
   const cat = (act?.category || "").toLowerCase();
   return cat.includes("comida") || cat.includes("bebida") || cat.includes("cena") || cat.includes("desayun");
-}
-
-function formatClaimerName(email, userNameByEmail) {
-  const key = String(email || "").toLowerCase();
-  return userNameByEmail.get(key) || key.split("@")[0] || key;
 }
 
 export default function PlanView({
@@ -261,18 +430,12 @@ export default function PlanView({
   onSuggestSupplies,
   onRestrictedAttempt
 }) {
-  const [subView, setSubView] = useState("itinerary"); // 'itinerary' | 'bring'
-  const [boardFilter, setBoardFilter] = useState("all"); // 'all' | 'confirmed' | 'proposed'
-  const [bringFilter, setBringFilter] = useState("missing"); // 'missing' | 'mine' | 'all'
+  const [boardFilter, setBoardFilter] = useState("all"); // 'all' | 'proposed' | 'no_responsible' | 'confirmed'
   const [proposeOpen, setProposeOpen] = useState(false);
+  const [shoppingOpen, setShoppingOpen] = useState(false);
   const [selectedActivityId, setSelectedActivityId] = useState(null);
   const [draggedId, setDraggedId] = useState(null);
   const [dropStageKey, setDropStageKey] = useState(null);
-  const [basicName, setBasicName] = useState("");
-  const [basicQty, setBasicQty] = useState(2);
-  const [basicNonEdible, setBasicNonEdible] = useState(false);
-  const [addingBasic, setAddingBasic] = useState(false);
-  const basicInputRef = useRef(null);
 
   const handleCardDragStart = useCallback((id) => setDraggedId(id), []);
   const handleCardDragEnd = useCallback(() => {
@@ -287,15 +450,6 @@ export default function PlanView({
   const isRestricted = me?.role === "restricted_voter";
 
   const users = bootstrap.users || [];
-  const userNameByEmail = useMemo(() => {
-    const map = new Map();
-    users.forEach((u) => {
-      const em = String(u?.email || "").toLowerCase();
-      if (em) map.set(em, u.name || em.split("@")[0]);
-    });
-    return map;
-  }, [users]);
-
   const confirmedGuestCount = useMemo(
     () => users.filter((u) => u.attendance === "confirmed").length,
     [users]
@@ -305,39 +459,56 @@ export default function PlanView({
   const activeActivities = useMemo(() => activities.filter((a) => a.decision_status !== "cancelled"), [activities]);
   const cancelledActivities = useMemo(() => activities.filter((a) => a.decision_status === "cancelled"), [activities]);
 
-  const confirmedActivitiesCount = useMemo(
-    () => activeActivities.filter((a) => a.decision_status === "confirmed").length,
+  const confirmedActivities = useMemo(
+    () => activeActivities.filter((a) => a.decision_status === "confirmed"),
     [activeActivities]
   );
-  const proposedActivitiesCount = useMemo(
-    () => activeActivities.filter((a) => a.decision_status === "proposed").length,
+  const proposedActivities = useMemo(
+    () => activeActivities.filter((a) => a.decision_status === "proposed"),
     [activeActivities]
   );
 
   const unvotedProposedCount = useMemo(() => {
-    return activeActivities.filter((a) => {
-      if (a.decision_status !== "proposed") return false;
+    return proposedActivities.filter((a) => {
       const votedUp = (a.votes || []).some((em) => String(em).toLowerCase() === myEmail);
       const votedDown = (a.downvotes || []).some((em) => String(em).toLowerCase() === myEmail);
       return !votedUp && !votedDown;
     }).length;
-  }, [activeActivities, myEmail]);
+  }, [proposedActivities, myEmail]);
+
+  const votedProposedCount = Math.max(0, proposedActivities.length - unvotedProposedCount);
+  const votingPct =
+    proposedActivities.length === 0
+      ? 100
+      : Math.round((votedProposedCount / proposedActivities.length) * 100);
+
+  const assignedConfirmedCount = useMemo(
+    () => confirmedActivities.filter((a) => Boolean(a.responsible_email)).length,
+    [confirmedActivities]
+  );
+  const missingResponsibleCount = Math.max(0, confirmedActivities.length - assignedConfirmedCount);
+  const responsiblePct =
+    confirmedActivities.length === 0
+      ? 100
+      : Math.round((assignedConfirmedCount / confirmedActivities.length) * 100);
 
   const filteredActivities = useMemo(() => {
-    if (boardFilter === "confirmed") return activeActivities.filter((a) => a.decision_status === "confirmed");
-    if (boardFilter === "proposed") return activeActivities.filter((a) => a.decision_status === "proposed");
+    if (boardFilter === "confirmed") return confirmedActivities;
+    if (boardFilter === "proposed") return proposedActivities;
+    if (boardFilter === "no_responsible") {
+      return confirmedActivities.filter((a) => !a.responsible_email);
+    }
     return activeActivities;
-  }, [activeActivities, boardFilter]);
+  }, [activeActivities, confirmedActivities, proposedActivities, boardFilter]);
 
   const selectedActivity = useMemo(
     () => activities.find((a) => a.id === selectedActivityId) || null,
     [activities, selectedActivityId]
   );
 
-  // Insumos de actividades confirmadas + básicos (activity_id == null)
   const confirmedIds = useMemo(
-    () => new Set(activeActivities.filter((a) => a.decision_status === "confirmed").map((a) => a.id)),
-    [activeActivities]
+    () => new Set(confirmedActivities.map((a) => a.id)),
+    [confirmedActivities]
   );
   const activityById = useMemo(() => {
     const m = new Map();
@@ -345,589 +516,241 @@ export default function PlanView({
     return m;
   }, [activities]);
 
-  const bringSupplies = useMemo(() => {
-    return (bootstrap.supplies || []).filter((s) => s.activity_id === null || confirmedIds.has(s.activity_id));
-  }, [bootstrap.supplies, confirmedIds]);
-
-  const missingSupplies = useMemo(
-    () => bringSupplies.filter((s) => (s.claimers || []).length < Math.max(1, s.target_qty || 1)),
-    [bringSupplies]
+  const shoppingSupplies = useMemo(
+    () => (bootstrap.supplies || []).filter((s) => s.activity_id === null || confirmedIds.has(s.activity_id)),
+    [bootstrap.supplies, confirmedIds]
   );
-  const mySupplies = useMemo(
-    () => bringSupplies.filter((s) => (s.claimers || []).some((em) => String(em).toLowerCase() === myEmail)),
-    [bringSupplies, myEmail]
-  );
-  const myConfirmedActivitySuppliesCount = useMemo(
-    () =>
-      bringSupplies.filter(
-        (s) => s.activity_id !== null && (s.claimers || []).some((em) => String(em).toLowerCase() === myEmail)
-      ).length,
-    [bringSupplies, myEmail]
-  );
-
-  const { totalSupplyUnits, coveredSupplyUnits, bringCoveragePct } = useMemo(() => {
-    if (!bringSupplies.length) {
-      return { totalSupplyUnits: 0, coveredSupplyUnits: 0, bringCoveragePct: 0 };
-    }
-    const total = bringSupplies.reduce((acc, s) => acc + Math.max(1, s.target_qty || 1), 0);
-    const covered = bringSupplies.reduce(
-      (acc, s) => acc + Math.min((s.claimers || []).length, Math.max(1, s.target_qty || 1)),
-      0
-    );
-    return {
-      totalSupplyUnits: total,
-      coveredSupplyUnits: covered,
-      bringCoveragePct: Math.round((covered / total) * 100)
-    };
-  }, [bringSupplies]);
-
-  const bringTier = chromaticTierFromPct(bringCoveragePct);
-
-  const visibleSupplies = useMemo(() => {
-    if (bringFilter === "missing") return missingSupplies;
-    if (bringFilter === "mine") return mySupplies;
-    return bringSupplies;
-  }, [bringSupplies, missingSupplies, mySupplies, bringFilter]);
-
-  function focusBasicForm() {
-    if (isRestricted) {
-      onRestrictedAttempt();
-      return;
-    }
-    if (basicInputRef.current) {
-      basicInputRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
-      basicInputRef.current.focus();
-    }
-  }
-
-  async function handleAddBasic(e) {
-    e.preventDefault();
-    if (addingBasic) return;
-    if (isRestricted) {
-      onRestrictedAttempt();
-      return;
-    }
-    if (!basicName.trim()) return;
-    setAddingBasic(true);
-    try {
-      const ok = await onCreateBasicSupply({
-        name: basicName.trim(),
-        target_qty: Number(basicQty) || 1,
-        is_non_edible: basicNonEdible,
-        estimated_cost_mxn: basicNonEdible ? 0 : 150,
-        activity_id: null
-      });
-      if (ok) {
-        setBasicName("");
-        setBasicNonEdible(false);
-      }
-    } finally {
-      setAddingBasic(false);
-    }
-  }
-
-  const itineraryIsDone =
-    subView === "itinerary" && unvotedProposedCount === 0 && myConfirmedActivitySuppliesCount > 0;
-  const bringIsDone = subView === "bring" && missingSupplies.length === 0;
 
   return (
     <section>
-      <div className="section-intro">
-        <span className="bento-eyebrow">
-          {subView === "itinerary" ? "ITINERARIO COLABORATIVO" : "LISTA COMPARTIDA DE INSUMOS"}
-        </span>
-        <h2 className="section-title">
-          {subView === "itinerary" ? "Plan de la posada" : "Qué llevar a Chelem"}
-        </h2>
-        <p className="section-subtitle">
-          {subView === "itinerary"
-            ? "Vota qué actividades y comidas quieres hacer (+5 votos netos confirman; 5 en contra descartan). Toca cualquier tarjeta para ver o apartar insumos."
-            : "Insumos de planes confirmados y básicos de la casa. Marca «Yo lo llevo» en lo que puedas aportar."}
-        </p>
-      </div>
+      <div className="plan-rings-row">
+        <button
+          type="button"
+          className={`plan-ring-card ${boardFilter === "proposed" ? "is-active" : ""}`}
+          onClick={() => setBoardFilter((prev) => (prev === "proposed" ? "all" : "proposed"))}
+        >
+          <ProgressRing
+            pct={votingPct}
+            colorVar={unvotedProposedCount === 0 ? "var(--prog-green)" : "var(--accent)"}
+          />
+          <div className="plan-ring-body">
+            <span className="plan-ring-title">Votación</span>
+            <span className="plan-ring-sub">
+              {confirmedActivities.length} listas &middot; {proposedActivities.length} por decidir
+            </span>
+            <span className={`plan-ring-cta ${unvotedProposedCount === 0 ? "is-done" : ""}`}>
+              {unvotedProposedCount > 0 ? `Te faltan ${unvotedProposedCount} →` : "Votos al día ✓"}
+            </span>
+          </div>
+        </button>
 
-      <div className={`next-step-strip ${(itineraryIsDone || bringIsDone) ? "is-done" : ""}`}>
-        {subView === "itinerary" ? (
-          unvotedProposedCount > 0 ? (
-            <span>
-              <strong>Siguiente paso:</strong> te {unvotedProposedCount === 1 ? "falta" : "faltan"}{" "}
-              <span className="mono">{unvotedProposedCount}</span> propuesta{unvotedProposedCount === 1 ? "" : "s"} por votar — usa 👍 o 👎 para ayudar a alcanzar el quórum.
+        <button
+          type="button"
+          className={`plan-ring-card ${boardFilter === "no_responsible" ? "is-active" : ""}`}
+          onClick={() =>
+            setBoardFilter((prev) => (prev === "no_responsible" ? "all" : "no_responsible"))
+          }
+        >
+          <ProgressRing
+            pct={responsiblePct}
+            colorVar={missingResponsibleCount === 0 ? "var(--prog-green)" : "var(--prog-mandarin)"}
+          />
+          <div className="plan-ring-body">
+            <span className="plan-ring-title">Responsables</span>
+            <span className="plan-ring-sub">
+              {assignedConfirmedCount}/{confirmedActivities.length} con encargado
             </span>
-          ) : myConfirmedActivitySuppliesCount === 0 ? (
-            <>
-              <span>
-                Ya votaste todas las propuestas. Ahora abre un plan confirmado o entra a «Qué llevar» para elegir un insumo.
-              </span>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setSubView("bring")}
-              >
-                Ir a Qué llevar
-              </button>
-            </>
-          ) : (
-            <span>
-              <strong>¡Al día en el plan!</strong> Puedes proponer una nueva idea o revisar qué llevar.
+            <span className={`plan-ring-cta ${missingResponsibleCount === 0 ? "is-done" : ""}`}>
+              {missingResponsibleCount > 0
+                ? `${missingResponsibleCount} faltantes →`
+                : "Todo cubierto ✓"}
             </span>
-          )
-        ) : (
-          <span>
-            {missingSupplies.length > 0 ? (
-              <>
-                <strong className="mono">{missingSupplies.length}</strong>{" "}
-                insumo{missingSupplies.length === 1 ? "" : "s"} aún sin cubrir &middot; Tú llevas{" "}
-                <strong className="mono">{mySupplies.length}</strong>.
-              </>
-            ) : (
-              <>
-                <strong>¡Todo cubierto!</strong> No hay insumos pendientes &middot; Tú llevas{" "}
-                <strong className="mono">{mySupplies.length}</strong>.
-              </>
-            )}
-          </span>
-        )}
+          </div>
+        </button>
       </div>
 
       <div className="view-header-row">
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
-          <div className="segmented" role="tablist" aria-label="Subvistas de Plan">
+        <div className="pill-bar">
+          {[
+            { id: "all", label: `Todas (${activeActivities.length})` },
+            { id: "proposed", label: `Votar (${proposedActivities.length})` },
+            { id: "no_responsible", label: `Sin encargado (${missingResponsibleCount})` },
+            { id: "confirmed", label: `Confirmadas (${confirmedActivities.length})` }
+          ].map((f) => (
             <button
+              key={f.id}
               type="button"
-              role="tab"
-              aria-selected={subView === "itinerary"}
-              className={`segmented-btn ${subView === "itinerary" ? "is-active" : ""}`}
-              onClick={() => setSubView("itinerary")}
+              className={`filter-chip ${boardFilter === f.id ? "is-active" : ""}`}
+              onClick={() => setBoardFilter(f.id)}
             >
-              Itinerario
+              {f.label}
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={subView === "bring"}
-              className={`segmented-btn ${subView === "bring" ? "is-active" : ""}`}
-              style={{ display: "inline-flex", alignItems: "center", gap: 7 }}
-              onClick={() => setSubView("bring")}
-            >
-              <span className={`chromatic-dot tier-${bringTier}`} />
-              <span>
-                Qué llevar{missingSupplies.length > 0 ? ` (${missingSupplies.length})` : ""}
-              </span>
-            </button>
-          </div>
-
-          {subView === "itinerary" ? (
-            <div className="pill-bar">
-              {[
-                { id: "all", label: `Todas (${activeActivities.length})` },
-                { id: "confirmed", label: `Confirmadas (${confirmedActivitiesCount})` },
-                { id: "proposed", label: `En votación (${proposedActivitiesCount})` }
-              ].map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  className={`filter-chip ${boardFilter === f.id ? "is-active" : ""}`}
-                  onClick={() => setBoardFilter(f.id)}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div className="pill-bar">
-              {[
-                { id: "missing", label: `Faltan (${missingSupplies.length})` },
-                { id: "mine", label: `Mis cosas (${mySupplies.length})` },
-                { id: "all", label: `Todo (${bringSupplies.length})` }
-              ].map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  className={`filter-chip ${bringFilter === f.id ? "is-active" : ""}`}
-                  onClick={() => setBringFilter(f.id)}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          )}
+          ))}
         </div>
 
-        {subView === "itinerary" ? (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-sm"
+            onClick={() => setShoppingOpen(true)}
+          >
+            <ShoppingBag size={14} /> Compras ({shoppingSupplies.length})
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
             onClick={() => (isRestricted ? onRestrictedAttempt() : setProposeOpen(true))}
           >
-            <Plus size={15} /> Proponer actividad
+            <Plus size={14} /> Proponer
           </button>
-        ) : (
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={focusBasicForm}
-          >
-            <Plus size={15} /> Agregar básico
-          </button>
-        )}
+        </div>
       </div>
 
-      {subView === "itinerary" ? (
-        <>
-          {STAGES.map((st) => {
-            const list = filteredActivities.filter((a) => (a.stage || "stage2") === st.key);
-            const foodList = list.filter(isFoodActivity);
-            const activityList = list.filter((a) => !isFoodActivity(a));
-            // Mostrar Sábado Mediodía vacío solo en "Todas" (para recordar que falta agregar almuerzo) o al arrastrar
-            if (!list.length && !draggedId && !(st.key === "stage0" && boardFilter === "all")) return null;
-            const stageHasMovable = list.some(
-              (a) => isAdmin || (!isRestricted && (a.author_email || "").toLowerCase() === myEmail)
-            );
+      {STAGES.map((st) => {
+        const list = filteredActivities.filter((a) => (a.stage || "stage2") === st.key);
+        const foodList = list.filter(isFoodActivity);
+        const activityList = list.filter((a) => !isFoodActivity(a));
+        if (!list.length && !draggedId) return null;
 
-            const renderCard = (act, isFood) => {
-              const canMove = isAdmin || (!isRestricted && (act.author_email || "").toLowerCase() === myEmail);
-              return (
-                <ActivityCard
-                  key={act.id}
-                  act={act}
-                  isFood={isFood}
-                  canMove={canMove}
-                  myEmail={myEmail}
-                  onDragStart={handleCardDragStart}
-                  onDragEnd={handleCardDragEnd}
-                  onSelect={handleCardSelect}
-                  onVote={onVoteActivity}
-                />
-              );
-            };
+        const renderCard = (act, isFood) => {
+          const canMove = isAdmin || (!isRestricted && (act.author_email || "").toLowerCase() === myEmail);
+          return (
+            <ActivityCard
+              key={act.id}
+              act={act}
+              isFood={isFood}
+              canMove={canMove}
+              myEmail={myEmail}
+              isRestricted={isRestricted}
+              onDragStart={handleCardDragStart}
+              onDragEnd={handleCardDragEnd}
+              onSelect={handleCardSelect}
+              onVote={onVoteActivity}
+              onToggleResponsible={onToggleResponsible}
+              onRestrictedAttempt={onRestrictedAttempt}
+            />
+          );
+        };
 
-            return (
-              <div
-                key={st.key}
-                className={`stage-group ${dropStageKey === st.key ? "is-drop-over" : ""}`}
-                onDragOver={(e) => {
-                  if (!draggedId) return;
-                  e.preventDefault();
-                  setDropStageKey(st.key);
-                }}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget) && dropStageKey === st.key) {
-                    setDropStageKey(null);
-                  }
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const idNum = Number(e.dataTransfer.getData("text/plain") || draggedId);
-                  setDraggedId(null);
-                  setDropStageKey(null);
-                  if (!idNum) return;
-                  const targetAct = activities.find((a) => a.id === idNum);
-                  if (!targetAct || targetAct.stage === st.key) return;
-                  onUpdateSchedule(idNum, { stage: st.key, approx_time: st.defaultTime });
-                }}
-              >
-                <div className="stage-header" style={{ flexWrap: "wrap" }}>
-                  <div className="stage-title-wrap">
-                    <span className="stage-time-badge mono">{st.defaultTime}</span>
-                    <span className="stage-title">{st.label}</span>
-                    <span className="stage-sub">&middot; {st.sub}</span>
-                  </div>
-                  {stageHasMovable && (
-                    <span className="helper-text">Arrastra o abre para mover horario</span>
-                  )}
-                </div>
-
-                {/* Prioridad 1: Banda cálida destacada "Qué vamos a comer" */}
-                {foodList.length > 0 && (
-                  <div className="food-priority-band">
-                    <div className="food-priority-head">
-                      <span className="food-priority-label">
-                        <UtensilsCrossed size={14} /> Qué vamos a comer
-                      </span>
-                    </div>
-                    <div className="bento-grid bento-grid-2">
-                      {foodList.map((act) => renderCard(act, true))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Prioridad 2: Banda fresca "Actividades & Dinámicas" */}
-                {activityList.length > 0 && (
-                  <div className="activities-sub-band">
-                    <span className="activities-sub-label">
-                      <Sparkles size={14} /> Actividades &amp; Dinámicas
-                    </span>
-                    <div className="bento-grid bento-grid-2">
-                      {activityList.map((act) => renderCard(act, false))}
-                    </div>
-                  </div>
-                )}
-
-                {!list.length && (
-                  <div style={{ textAlign: "center", padding: "14px 10px", fontSize: "0.82rem", color: "var(--ink-muted)" }}>
-                    {draggedId ? `Suelta aquí para mover a ${st.label}` : "Sin propuestas en este horario todavía."}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-
-          {filteredActivities.length === 0 && !draggedId && boardFilter !== "all" && (
-            <div className="empty-state-card" style={{ marginBottom: 20 }}>
-              <span className="bento-eyebrow">
-                {boardFilter === "confirmed" ? "SIN PLANES CONFIRMADOS" : "SIN PROPUESTAS EN VOTACIÓN"}
-              </span>
-              <h3 style={{ margin: 0, fontSize: "1.06rem" }}>
-                {boardFilter === "confirmed"
-                  ? "No hay actividades confirmadas todavía"
-                  : "No hay propuestas pendientes de voto"}
-              </h3>
-              <p className="helper-text" style={{ maxWidth: "48ch" }}>
-                {boardFilter === "confirmed"
-                  ? "Cuando una propuesta alcance 5 votos netos a favor o el organizador la confirme, aparecerá aquí."
-                  : "Todas las ideas actuales ya fueron confirmadas o descartadas."}
-              </p>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6, justifyContent: "center" }}>
-                <button type="button" className="btn btn-sm" onClick={() => setBoardFilter("all")}>
-                  Ver todas ({activeActivities.length})
-                </button>
-                {boardFilter === "confirmed" && proposedActivitiesCount > 0 ? (
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setBoardFilter("proposed")}>
-                    Ir a votación ({proposedActivitiesCount})
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => (isRestricted ? onRestrictedAttempt() : setProposeOpen(true))}
-                  >
-                    <Plus size={14} /> Proponer actividad
-                  </button>
-                )}
+        return (
+          <div
+            key={st.key}
+            className={`stage-group ${dropStageKey === st.key ? "is-drop-over" : ""}`}
+            onDragOver={(e) => {
+              if (!draggedId) return;
+              e.preventDefault();
+              setDropStageKey(st.key);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget) && dropStageKey === st.key) {
+                setDropStageKey(null);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const idNum = Number(e.dataTransfer.getData("text/plain") || draggedId);
+              setDraggedId(null);
+              setDropStageKey(null);
+              if (!idNum) return;
+              const targetAct = activities.find((a) => a.id === idNum);
+              if (!targetAct || targetAct.stage === st.key) return;
+              onUpdateSchedule(idNum, { stage: st.key, approx_time: st.defaultTime });
+            }}
+          >
+            <div className="stage-header">
+              <div className="stage-title-wrap">
+                <span className="stage-time-badge mono">{st.defaultTime}</span>
+                <span className="stage-title">{st.label}</span>
+                <span className="stage-sub">&middot; {st.sub}</span>
               </div>
             </div>
-          )}
 
-          {cancelledActivities.length > 0 && (
-            <details className="sub-disclosure" style={{ marginTop: 18 }}>
-              <summary>Descartadas ({cancelledActivities.length})</summary>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
-                {cancelledActivities.map((c) => (
-                  <div key={c.id} className="supply-row">
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <strong style={{ fontSize: "0.86rem", overflowWrap: "anywhere" }}>{c.title}</strong>
-                      <div style={{ fontSize: "0.75rem", color: "var(--ink-muted)" }}>{c.category}</div>
-                    </div>
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        className="btn"
-                        style={{ padding: "6px 12px", fontSize: "0.76rem", flexShrink: 0 }}
-                        onClick={() => onAdminSetStatus(c.id, "proposed")}
-                      >
-                        Reactivar
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </details>
-          )}
-        </>
-      ) : (
-        <div className="bento-grid">
-          <div className="bento-card" style={{ padding: 16 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
-              <span className="bento-eyebrow">COBERTURA GENERAL</span>
-              <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                <span className="mono" style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--ink)" }}>
-                  {coveredSupplyUnits}/{totalSupplyUnits} cubiertos ({bringCoveragePct}%)
-                </span>
-                <span className={`chromatic-dot tier-${bringTier}`} />
-              </div>
-            </div>
-            <div className="chromatic-track">
-              <div className={`chromatic-fill tier-${bringTier}`} style={{ width: `${bringCoveragePct}%` }} />
-            </div>
-            <p className="helper-text" style={{ marginTop: 8 }}>
-              Incluye insumos de planes confirmados + básicos de casa.
-            </p>
-          </div>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {visibleSupplies.length === 0 ? (
-              bringFilter === "missing" ? (
-                <div className="empty-state-card">
-                  <span className="bento-eyebrow">100% CUBIERTO</span>
-                  <h3 style={{ margin: 0, fontSize: "1.08rem" }}>¡Todo cubierto!</h3>
-                  <p className="helper-text" style={{ maxWidth: "46ch" }}>
-                    Todos los insumos de actividades confirmadas y básicos ya tienen responsable.
-                  </p>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 6, justifyContent: "center" }}>
-                    <button type="button" className="btn btn-sm" onClick={() => setBringFilter("mine")}>
-                      Ver «Mis cosas» ({mySupplies.length})
-                    </button>
-                    <button type="button" className="btn btn-sm" onClick={() => setBringFilter("all")}>
-                      Ver «Todo» ({bringSupplies.length})
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="empty-state-card">
-                  <span className="bento-eyebrow">
-                    {bringFilter === "mine" ? "TUS APORTES" : "SIN INSUMOS"}
+            {foodList.length > 0 && (
+              <div className="food-priority-band">
+                <div className="food-priority-head">
+                  <span className="food-priority-label">
+                    <UtensilsCrossed size={14} /> Comida
                   </span>
-                  <h3 style={{ margin: 0, fontSize: "1.04rem" }}>
-                    {bringFilter === "mine"
-                      ? "Aún no apartas ningún insumo"
-                      : "No hay insumos en esta lista todavía"}
-                  </h3>
-                  <p className="helper-text" style={{ maxWidth: "46ch" }}>
-                    {bringFilter === "mine"
-                      ? "Explora los faltantes y marca «Yo lo llevo» en lo que quieras aportar."
-                      : "Agrega un básico de casa abajo o confirma una actividad con insumos."}
-                  </p>
-                  {bringFilter === "mine" && missingSupplies.length > 0 && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      style={{ marginTop: 6 }}
-                      onClick={() => setBringFilter("missing")}
-                    >
-                      Ver faltantes ({missingSupplies.length})
-                    </button>
-                  )}
                 </div>
-              )
-            ) : (
-              visibleSupplies.map((s) => {
-                const claimers = s.claimers || [];
-                const targetQty = Math.max(1, s.target_qty || 1);
-                const isMine = claimers.some((em) => String(em).toLowerCase() === myEmail);
-                const parentAct = s.activity_id ? activityById.get(s.activity_id) : null;
-                const claimerNames = claimers.map((em) => formatClaimerName(em, userNameByEmail));
+                <div className="bento-grid bento-grid-2">
+                  {foodList.map((act) => renderCard(act, true))}
+                </div>
+              </div>
+            )}
 
-                return (
-                  <div key={s.id} className="supply-row supply-row-wrap">
-                    <div style={{ display: "flex", alignItems: "flex-start", gap: 10, minWidth: 0, flex: "1 1 200px" }}>
-                      <span className={`chromatic-dot tier-${s.chromatic_tier}`} style={{ marginTop: 6 }} />
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-                          <span style={{ fontSize: "0.88rem", fontWeight: 600 }}>{s.name}</span>
-                          {s.is_non_edible && (
-                            <span className="status-badge is-muted">Equipo ($0)</span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: "0.76rem", color: "var(--ink-muted)" }}>
-                          {parentAct ? parentAct.title : "Básico de casa"}
-                          {s.qty_hint ? ` · ${s.qty_hint}` : ""}
-                        </div>
-                        <div className="supply-claimers-line">
-                          <span className="mono" style={{ fontWeight: 600 }}>
-                            {claimers.length}/{targetQty} pers.
-                          </span>{" "}
-                          &middot;{" "}
-                          {claimerNames.length > 0
-                            ? `Lleva: ${claimerNames.join(", ")}`
-                            : "Nadie asignado aún"}
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${isMine ? "btn-accent" : ""}`}
-                      style={{ flexShrink: 0 }}
-                      onClick={() => (isRestricted ? onRestrictedAttempt() : onToggleSupplyClaim(s.id))}
-                    >
-                      {isMine ? (
-                        <>
-                          <Check size={13} /> Lo llevo
-                        </>
-                      ) : (
-                        "Yo lo llevo"
-                      )}
-                    </button>
-                  </div>
-                );
-              })
+            {activityList.length > 0 && (
+              <div className="activities-sub-band">
+                <span className="activities-sub-label">
+                  <Sparkles size={14} /> Actividades
+                </span>
+                <div className="bento-grid bento-grid-2">
+                  {activityList.map((act) => renderCard(act, false))}
+                </div>
+              </div>
+            )}
+
+            {!list.length && draggedId && (
+              <div style={{ textAlign: "center", padding: "12px 8px", fontSize: "0.8rem", color: "var(--ink-muted)" }}>
+                Suelta aquí para mover a {st.label}
+              </div>
             )}
           </div>
+        );
+      })}
 
-          <form
-            className="bento-card"
-            style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}
-            onSubmit={handleAddBasic}
-          >
-            <div>
-              <span className="bento-eyebrow">¿Falta algo básico para la casa?</span>
-              <p className="helper-text" style={{ marginTop: 2 }}>
-                Hielo, café, servilletas, bloqueador o equipo compartido.
-              </p>
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end" }}>
-              <div className="field-group" style={{ flex: "1 1 220px" }}>
-                <label className="field-label" htmlFor="basicSupplyName">
-                  Artículo básico
-                </label>
-                <input
-                  ref={basicInputRef}
-                  id="basicSupplyName"
-                  className="input"
-                  placeholder="Ej. café, servilletas, bloqueador..."
-                  value={basicName}
-                  onChange={(e) => setBasicName(e.target.value)}
-                  maxLength={120}
-                />
-              </div>
-              <div className="field-group" style={{ width: 120 }}>
-                <label className="field-label" htmlFor="basicSupplyQty">
-                  Personas
-                </label>
-                <select
-                  id="basicSupplyQty"
-                  className="select"
-                  value={basicQty}
-                  onChange={(e) => setBasicQty(Number(e.target.value))}
-                >
-                  <option value={1}>1 pers.</option>
-                  <option value={2}>2 pers.</option>
-                  <option value={3}>3 pers.</option>
-                  <option value={4}>4 pers.</option>
-                </select>
-              </div>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={addingBasic || !basicName.trim()}
-              >
-                {addingBasic ? "Agregando..." : "Agregar básico"}
-              </button>
-            </div>
-            <label
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: "0.76rem",
-                color: "var(--ink-secondary)",
-                cursor: "pointer",
-                width: "fit-content"
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={basicNonEdible}
-                onChange={(e) => setBasicNonEdible(e.target.checked)}
-              />
-              <span>Equipo ($0) — no entra en presupuesto de comida</span>
-            </label>
-          </form>
+      {filteredActivities.length === 0 && !draggedId && (
+        <div className="empty-state-card" style={{ marginBottom: 20 }}>
+          <h3 style={{ margin: 0, fontSize: "1.02rem" }}>
+            {boardFilter === "no_responsible"
+              ? "Todas las confirmadas tienen encargado"
+              : boardFilter === "proposed"
+              ? "No hay propuestas pendientes"
+              : "Sin actividades en esta vista"}
+          </h3>
+          <button type="button" className="btn btn-sm" style={{ marginTop: 8 }} onClick={() => setBoardFilter("all")}>
+            Ver todas ({activeActivities.length})
+          </button>
         </div>
       )}
 
+      {cancelledActivities.length > 0 && (
+        <details className="sub-disclosure" style={{ marginTop: 16 }}>
+          <summary>Descartadas ({cancelledActivities.length})</summary>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
+            {cancelledActivities.map((c) => (
+              <div key={c.id} className="supply-row">
+                <span style={{ fontSize: "0.86rem", fontWeight: 600, flex: 1 }}>{c.title}</span>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => onAdminSetStatus(c.id, "proposed")}
+                  >
+                    Reactivar
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+
+      <ShoppingListModal
+        open={shoppingOpen}
+        onClose={() => setShoppingOpen(false)}
+        supplies={shoppingSupplies}
+        activityById={activityById}
+        myEmail={myEmail}
+        isAdmin={isAdmin}
+        isRestricted={isRestricted}
+        onCreateBasicSupply={onCreateBasicSupply}
+        onDeleteSupply={onDeleteSupply}
+        onRestrictedAttempt={onRestrictedAttempt}
+      />
+
       {proposeOpen && (
         <PlanChunkErrorBoundary onClose={() => setProposeOpen(false)}>
-          <Suspense fallback={<PlanLazyFallback label="Cargando propuesta..." />}>
+          <Suspense fallback={<PlanLazyFallback label="Cargando..." />}>
             <ProposeModal
               open={proposeOpen}
               onClose={() => setProposeOpen(false)}
@@ -941,7 +764,7 @@ export default function PlanView({
 
       {Boolean(selectedActivity) && (
         <PlanChunkErrorBoundary onClose={() => setSelectedActivityId(null)}>
-          <Suspense fallback={<PlanLazyFallback label="Cargando detalles..." isDrawer />}>
+          <Suspense fallback={<PlanLazyFallback label="Cargando..." isDrawer />}>
             <ActivityDrawer
               activity={selectedActivity}
               me={me}

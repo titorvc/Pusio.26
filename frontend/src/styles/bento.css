@@ -2191,7 +2191,123 @@ h1, h2, h3, h4, .brand-mark, .bento-title, .stage-title, .activity-title {
 .vote-btn:focus-visible,
 .activity-card:focus-visible,
 .member-card-interactive:focus-visible,
-.avatar-pill-btn:focus-visible {
+.avatar-pill-btn:focus-visible,
+.plan-ring-card:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+/* Plan minimalist 2-ring summary & responsible row */
+.plan-rings-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.plan-ring-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, transform 0.14s ease, background 0.16s ease;
+  font-family: inherit;
+}
+
+.plan-ring-card:hover {
+  border-color: var(--border-strong, var(--ink-muted));
+  transform: translateY(-1px);
+}
+
+.plan-ring-card.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+
+.plan-ring-svg {
+  flex-shrink: 0;
+  display: block;
+}
+
+.plan-ring-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.plan-ring-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.plan-ring-sub {
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
+  line-height: 1.3;
+}
+
+.plan-ring-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.plan-ring-cta.is-done {
+  color: var(--prog-green);
+}
+
+.responsible-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.responsible-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.responsible-pill.is-me {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.responsible-pill.is-missing {
+  color: var(--ink-muted);
+  border-style: dashed;
+}
+
+@media (max-width: 600px) {
+  .plan-rings-row {
+    gap: 8px;
+  }
+  .plan-ring-card {
+    padding: 12px;
+    gap: 10px;
+  }
+}
+
