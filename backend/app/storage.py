@@ -34,6 +34,61 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+DEFAULT_EVENT_CONFIG: dict[str, Any] = {
+    "voting_deadline_iso": "2026-12-17T23:59:59-06:00",
+    "event_start_iso": "2026-12-19T10:00:00-06:00",
+    "voting_override": "auto",  # "auto" | "open" | "closed"
+    "super_checked_ids": [],
+}
+
+
+def normalize_event_config(raw: dict[str, Any] | None) -> dict[str, Any]:
+    cfg = dict(DEFAULT_EVENT_CONFIG)
+    if isinstance(raw, dict):
+        if isinstance(raw.get("voting_deadline_iso"), str) and raw["voting_deadline_iso"].strip():
+            cfg["voting_deadline_iso"] = raw["voting_deadline_iso"].strip()
+        if isinstance(raw.get("event_start_iso"), str) and raw["event_start_iso"].strip():
+            cfg["event_start_iso"] = raw["event_start_iso"].strip()
+        if raw.get("voting_override") in ("auto", "open", "closed"):
+            cfg["voting_override"] = raw["voting_override"]
+        if isinstance(raw.get("super_checked_ids"), list):
+            seen: set[int] = set()
+            clean_ids: list[int] = []
+            for x in raw["super_checked_ids"]:
+                try:
+                    ix = int(x)
+                except (TypeError, ValueError):
+                    continue
+                if ix not in seen:
+                    seen.add(ix)
+                    clean_ids.append(ix)
+            cfg["super_checked_ids"] = sorted(clean_ids)
+    return cfg
+
+
+def compute_event_status(raw: dict[str, Any] | None) -> dict[str, Any]:
+    cfg = normalize_event_config(raw)
+    override = cfg["voting_override"]
+    now_utc = datetime.now(timezone.utc)
+    if override == "open":
+        is_open = True
+    elif override == "closed":
+        is_open = False
+    else:
+        try:
+            deadline = datetime.fromisoformat(cfg["voting_deadline_iso"])
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=timezone.utc)
+            is_open = now_utc <= deadline.astimezone(timezone.utc)
+        except Exception:
+            is_open = True
+    return {
+        **cfg,
+        "is_voting_open": is_open,
+        "server_now_iso": now_utc.isoformat(),
+    }
+
+
 def _serialize_supply_row(sup: dict[str, Any], claimers: list[str]) -> dict[str, Any]:
     cl_list = sorted(str(em).lower() for em in claimers)
     target = max(1, int(sup.get("target_qty") or 1))
@@ -129,6 +184,7 @@ class MemoryRepository:
         self.contest_submissions: dict[int, dict[str, Any]] = {}
         self.contest_votes: dict[str, int] = {}  # voter_email -> submission_id
         self.audit_log: list[dict[str, Any]] = []
+        self.event_config: dict[str, Any] = dict(DEFAULT_EVENT_CONFIG)
         self._seq = 100
 
     @contextmanager
@@ -166,6 +222,7 @@ class MemoryRepository:
                 self.contest_submissions = {int(k): v for k, v in (raw.get("contest_submissions") or {}).items()}
                 self.contest_votes = {str(k).lower(): int(v) for k, v in (raw.get("contest_votes") or {}).items()}
                 self.audit_log = raw.get("audit_log") or []
+                self.event_config = normalize_event_config(raw.get("event_config"))
                 self._seq = int(raw.get("_seq") or 100)
                 return True
             except Exception as exc:
@@ -191,6 +248,7 @@ class MemoryRepository:
                 "contest_submissions": {str(k): v for k, v in self.contest_submissions.items()},
                 "contest_votes": self.contest_votes,
                 "audit_log": self.audit_log[-500:],
+                "event_config": self.event_config,
                 "_seq": self._seq,
             }
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -332,7 +390,22 @@ class MemoryRepository:
                 "expenses": expenses,
                 "contest_submissions": subs,
                 "quorum_threshold": compute_quorum_threshold(self._confirmed_count()),
+                "event_config": compute_event_status(self.event_config),
             }
+
+    def get_event_config(self) -> dict[str, Any]:
+        with self._lock:
+            return compute_event_status(self.event_config)
+
+    def update_event_config(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            merged = dict(self.event_config)
+            for key in ("voting_deadline_iso", "event_start_iso", "voting_override", "super_checked_ids"):
+                if key in payload and payload[key] is not None:
+                    merged[key] = payload[key]
+            self.event_config = normalize_event_config(merged)
+            self._save_state()
+            return compute_event_status(self.event_config)
 
     # --- Activities ---
     def create_activity(self, author_email: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -695,6 +768,14 @@ class MemoryRepository:
             passengers = self._car_passengers_list(car_id)
             self._save_state()
             return _serialize_car_row(car, passengers)
+
+    def leave_car_passenger(self, user_email: str) -> dict[str, Any]:
+        with self._lock:
+            em = user_email.lower()
+            removed = self.car_passengers.pop(em, None)
+            if removed is not None:
+                self._save_state()
+            return {"left_car_id": removed}
 
     # --- Expenses ---
     def create_expense(self, paid_by_email: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1450,6 +1531,7 @@ class PostgresRepository:
         ]
         ser_subs.sort(key=lambda x: x["votes_count"], reverse=True)
 
+        event_cfg = self._load_event_config_in_cur(conn, cur)
         return {
             "users": users,
             "activities": ser_acts,
@@ -1458,7 +1540,59 @@ class PostgresRepository:
             "expenses": expenses,
             "contest_submissions": ser_subs,
             "quorum_threshold": quorum,
+            "event_config": compute_event_status(event_cfg),
         }
+
+    def _load_event_config_in_cur(self, conn: Any, cur: Any) -> dict[str, Any]:
+        try:
+            cur.execute("SELECT value FROM public.p26_settings WHERE key = 'event_config'")
+            row = cur.fetchone()
+            return normalize_event_config(row["value"] if row else None)
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            return dict(DEFAULT_EVENT_CONFIG)
+
+    def get_event_config(self) -> dict[str, Any]:
+        def _op(conn: Any) -> dict[str, Any]:
+            with conn.cursor() as cur:
+                return compute_event_status(self._load_event_config_in_cur(conn, cur))
+
+        return self._run_db(_op, autocommit=True)
+
+    def update_event_config(self, payload: dict[str, Any]) -> dict[str, Any]:
+        def _op(conn: Any) -> dict[str, Any]:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS public.p26_settings (
+                      key TEXT PRIMARY KEY,
+                      value JSONB NOT NULL DEFAULT '{}'::jsonb,
+                      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )
+                    """
+                )
+                cur.execute("SELECT value FROM public.p26_settings WHERE key = 'event_config' FOR UPDATE")
+                row = cur.fetchone()
+                current = normalize_event_config(row["value"] if row else None)
+                for key in ("voting_deadline_iso", "event_start_iso", "voting_override", "super_checked_ids"):
+                    if key in payload and payload[key] is not None:
+                        current[key] = payload[key]
+                normalized = normalize_event_config(current)
+                cur.execute(
+                    """
+                    INSERT INTO public.p26_settings (key, value, updated_at)
+                    VALUES ('event_config', %s::jsonb, NOW())
+                    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+                    """,
+                    (json.dumps(normalized),),
+                )
+                conn.commit()
+                return compute_event_status(normalized)
+
+        return self._run_db(_op, autocommit=False)
 
     def create_activity(self, author_email: str, payload: dict[str, Any]) -> dict[str, Any]:
         def _op(conn: Any) -> dict[str, Any]:
@@ -2012,6 +2146,19 @@ class PostgresRepository:
                 passengers = self._fetch_car_passengers(cur, car_id)
                 conn.commit()
                 return _serialize_car_row(car, passengers)
+
+        return self._run_db(_op, autocommit=False)
+
+    def leave_car_passenger(self, user_email: str) -> dict[str, Any]:
+        def _op(conn: Any) -> dict[str, Any]:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM public.p26_car_passengers WHERE lower(user_email) = lower(%s) RETURNING car_id",
+                    (user_email,),
+                )
+                row = cur.fetchone()
+                conn.commit()
+                return {"left_car_id": row["car_id"] if row else None}
 
         return self._run_db(_op, autocommit=False)
 

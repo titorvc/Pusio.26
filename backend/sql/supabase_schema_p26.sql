@@ -168,6 +168,13 @@ ALTER TABLE public.p26_activities ADD COLUMN IF NOT EXISTS responsible_email TEX
 ALTER TABLE public.p26_cars ADD COLUMN IF NOT EXISTS vehicle_name TEXT NOT NULL DEFAULT 'Auto';
 ALTER TABLE public.p26_cars ADD COLUMN IF NOT EXISTS departure_time TEXT NOT NULL DEFAULT 'Por confirmar';
 
+-- 12. Configuración dinámica del evento (cierre de votación, fecha posada, checklist súper)
+CREATE TABLE IF NOT EXISTS public.p26_settings (
+  key TEXT PRIMARY KEY,
+  value JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Bloqueo RLS total para clientes anon/authenticated directos:
 -- solo el servidor FastAPI con credenciales de Postgres/service_role accede.
 ALTER TABLE public.p26_users ENABLE ROW LEVEL SECURITY;
@@ -181,3 +188,4 @@ ALTER TABLE public.p26_expenses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.p26_contest_submissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.p26_contest_votes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.p26_audit_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.p26_settings ENABLE ROW LEVEL SECURITY;

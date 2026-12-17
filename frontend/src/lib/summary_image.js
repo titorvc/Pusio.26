@@ -223,6 +223,14 @@ export async function tryNativeFileShare(pngFile, shareTitle, navOverride) {
  * - iOS sin Web Share de archivos: abre vista previa (enlace real + mantener presionado para Guardar en Fotos).
  * - Escritorio o Android sin Web Share: descarga directa con <a download> adjunto al DOM + revocación segura (60s).
  */
+export async function sharePreviewImage(preview) {
+  if (!preview) return { status: "unsupported" };
+  if (preview.pngFile) {
+    return tryNativeFileShare(preview.pngFile, preview.shareTitle || "Resumen Pusio.26");
+  }
+  return { status: "unsupported" };
+}
+
 export async function exportCanvasPng({
   canvas,
   filename,
@@ -244,7 +252,8 @@ export async function exportCanvasPng({
       ? urlApi.createObjectURL(blob)
       : null;
 
-  const previewPayload = { dataUrl, objectUrl, blob, pngFile, filename, shareTitle };
+  const canShare = Boolean(pngFile && nav && typeof nav.share === "function");
+  const previewPayload = { dataUrl, objectUrl, blob, pngFile, filename, shareTitle, canShare };
   const isWebView = isInAppWebView(nav);
   const isIos = isIosDevice(nav);
   const isMobile = isTouchOrMobileEnvironment(win, nav);
@@ -890,6 +899,295 @@ export async function downloadGroupSummaryPng({
     canvas,
     filename: "pusio26-resumen-grupo.png",
     shareTitle: "Estado del Grupo · Pusio.26",
+    onFallbackPreview
+  });
+}
+
+/**
+ * Tarjeta vertical limpia (WhatsApp / Stories) combinada:
+ * - Muñequito grande arriba + nombre + título desbloqueado + color elegido
+ * - Transporte (coche / hora / punto o por su cuenta)
+ * - Lo que lleva (equipo/juegos) + planes en los que participa (destacando responsable)
+ * - Estado compacto del grupo (quiénes ya votaron + planes confirmados)
+ */
+export async function generateCombinedSummaryPng({
+  name,
+  titleLabel,
+  accentColor = "#4F46E5",
+  statusLabel = "Listo para Chelem",
+  progressPct = 100,
+  travelLine = "Sin transporte definido aún",
+  myItems = [],
+  myPlans = [],
+  groupVotedCount = 0,
+  groupTotalCount = 1,
+  confirmedPlansCount = 0,
+  avatarSvgEl = null,
+  theme = "light",
+  onFallbackPreview = null
+}) {
+  const isDark = theme === "dark";
+  const palette = isDark
+    ? {
+        bg: "#09090B",
+        card: "#131316",
+        subtle: "#1C1C21",
+        border: "#27272A",
+        ink: "#FAFAFA",
+        inkSec: "#D4D4D8",
+        inkMuted: "#A1A1AA"
+      }
+    : {
+        bg: "#F8FAFC",
+        card: "#FFFFFF",
+        subtle: "#F1F5F9",
+        border: "#E2E8F0",
+        ink: "#0F172A",
+        inkSec: "#334155",
+        inkMuted: "#64748B"
+      };
+
+  const accent = accentColor && accentColor.startsWith("#") ? accentColor : "#4F46E5";
+  const shownItems = myItems.slice(0, 6);
+  const shownPlans = myPlans.slice(0, 7);
+
+  const W = 540;
+  const pad = 28;
+  const innerW = W - pad * 2;
+
+  // Cálculo dinámico exacto de altura (0 recortes)
+  const heroH = 232;
+  const transportH = 74;
+  const itemsH = shownItems.length > 0 ? 44 + shownItems.length * 26 + 14 : 62;
+  const plansH = shownPlans.length > 0 ? 44 + shownPlans.length * 26 + 14 : 62;
+  const groupH = 92;
+  const footerH = 44;
+  const H = 26 + heroH + 14 + transportH + 14 + itemsH + 14 + plansH + 14 + groupH + footerH;
+
+  const scale = 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+
+  // Fondo
+  ctx.fillStyle = palette.bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Franja superior del color elegido
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 0, W, 6);
+
+  let y = 26;
+
+  // --- HERO: MUÑEQUITO ARRIBA + NOMBRE + TÍTULO ---
+  drawRoundedRect(ctx, pad, y, innerW, heroH, 20);
+  ctx.fillStyle = palette.card;
+  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // Brand top-left & status top-right
+  ctx.font = '800 15px "Inter", sans-serif';
+  ctx.fillStyle = palette.ink;
+  ctx.fillText("Pusio", pad + 18, y + 26);
+  const pw = ctx.measureText("Pusio").width;
+  ctx.fillStyle = accent;
+  ctx.fillText(".26", pad + 18 + pw, y + 26);
+
+  ctx.font = '700 10.5px "Inter", sans-serif';
+  const stText = `${statusLabel.toUpperCase()} · ${progressPct}%`;
+  const stW = ctx.measureText(stText).width + 18;
+  drawRoundedRect(ctx, pad + innerW - 18 - stW, y + 11, stW, 22, 999);
+  ctx.fillStyle = palette.subtle;
+  ctx.fill();
+  ctx.textAlign = "right";
+  ctx.fillStyle = accent;
+  ctx.fillText(stText, pad + innerW - 27, y + 25.5);
+  ctx.textAlign = "left";
+
+  // Avatar circular centrado grande
+  const avSize = 112;
+  const avCx = W / 2;
+  const avCy = y + 96;
+  ctx.beginPath();
+  ctx.arc(avCx, avCy, avSize / 2 + 5, 0, Math.PI * 2);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+
+  const avImg = await loadSvgElementAsImage(avatarSvgEl);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(avCx, avCy, avSize / 2, 0, Math.PI * 2);
+  ctx.clip();
+  if (avImg) {
+    ctx.drawImage(avImg, avCx - avSize / 2, avCy - avSize / 2, avSize, avSize);
+  } else {
+    ctx.fillStyle = palette.subtle;
+    ctx.fillRect(avCx - avSize / 2, avCy - avSize / 2, avSize, avSize);
+    ctx.textAlign = "center";
+    ctx.font = '800 40px "Inter", sans-serif';
+    ctx.fillStyle = accent;
+    ctx.fillText((name || "P")[0].toUpperCase(), avCx, avCy + 14);
+  }
+  ctx.restore();
+
+  // Nombre + Título elegido
+  ctx.textAlign = "center";
+  ctx.font = '800 22px "Inter", sans-serif';
+  ctx.fillStyle = palette.ink;
+  ctx.fillText(truncateText(ctx, name || "Invitado", innerW - 40), W / 2, y + 184);
+
+  if (titleLabel) {
+    ctx.font = '700 12px "Inter", sans-serif';
+    const tw = Math.min(innerW - 48, ctx.measureText(titleLabel).width + 24);
+    drawRoundedRect(ctx, W / 2 - tw / 2, y + 195, tw, 24, 999);
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillText(truncateText(ctx, titleLabel, tw - 16), W / 2, y + 211);
+  }
+  ctx.textAlign = "left";
+
+  // --- BLOQUE 1: TRANSPORTE ---
+  y += heroH + 14;
+  drawRoundedRect(ctx, pad, y, innerW, transportH, 16);
+  ctx.fillStyle = palette.card;
+  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.stroke();
+
+  ctx.font = '700 10.5px "Inter", sans-serif';
+  ctx.fillStyle = palette.inkMuted;
+  ctx.fillText("TRANSPORTE Y SALIDA", pad + 18, y + 24);
+
+  ctx.font = '600 14px "Inter", sans-serif';
+  ctx.fillStyle = palette.ink;
+  ctx.fillText(truncateText(ctx, travelLine, innerW - 36), pad + 18, y + 50);
+
+  // --- BLOQUE 2: LO QUE LLEVO ---
+  y += transportH + 14;
+  drawRoundedRect(ctx, pad, y, innerW, itemsH, 16);
+  ctx.fillStyle = palette.card;
+  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.stroke();
+
+  ctx.font = '700 10.5px "Inter", sans-serif';
+  ctx.fillStyle = palette.inkMuted;
+  ctx.fillText(`LO QUE LLEVO (${myItems.length})`, pad + 18, y + 24);
+
+  if (shownItems.length === 0) {
+    ctx.font = '400 13px "Inter", sans-serif';
+    ctx.fillStyle = palette.inkMuted;
+    ctx.fillText("Sin equipo asignado (compras del súper cubiertas)", pad + 18, y + 46);
+  } else {
+    let iy = y + 48;
+    shownItems.forEach((it) => {
+      ctx.beginPath();
+      ctx.arc(pad + 22, iy - 4, 3, 0, Math.PI * 2);
+      ctx.fillStyle = accent;
+      ctx.fill();
+
+      ctx.font = '600 13px "Inter", sans-serif';
+      ctx.fillStyle = palette.ink;
+      ctx.fillText(truncateText(ctx, it.name, innerW - 48), pad + 32, iy);
+      iy += 26;
+    });
+  }
+
+  // --- BLOQUE 3: PLANES EN LOS QUE PARTICIPO ---
+  y += itemsH + 14;
+  drawRoundedRect(ctx, pad, y, innerW, plansH, 16);
+  ctx.fillStyle = palette.card;
+  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.stroke();
+
+  ctx.font = '700 10.5px "Inter", sans-serif';
+  ctx.fillStyle = palette.inkMuted;
+  ctx.fillText(`EN LO QUE PARTICIPO (${myPlans.length})`, pad + 18, y + 24);
+
+  if (shownPlans.length === 0) {
+    ctx.font = '400 13px "Inter", sans-serif';
+    ctx.fillStyle = palette.inkMuted;
+    ctx.fillText("Aún sin planes votados", pad + 18, y + 46);
+  } else {
+    let py = y + 48;
+    shownPlans.forEach((p) => {
+      ctx.beginPath();
+      ctx.arc(pad + 22, py - 4, 3, 0, Math.PI * 2);
+      ctx.fillStyle = p.isResponsible ? "#D97706" : accent;
+      ctx.fill();
+
+      ctx.font = '600 13px "Inter", sans-serif';
+      ctx.fillStyle = palette.ink;
+      const rightTag = p.isResponsible ? "★ A cargo" : p.approx_time || "";
+      ctx.fillText(truncateText(ctx, p.title, innerW - 115), pad + 32, py);
+
+      if (rightTag) {
+        ctx.textAlign = "right";
+        ctx.font = '700 11px "Inter", sans-serif';
+        ctx.fillStyle = p.isResponsible ? "#D97706" : palette.inkMuted;
+        ctx.fillText(rightTag, pad + innerW - 18, py);
+        ctx.textAlign = "left";
+      }
+      py += 26;
+    });
+  }
+
+  // --- BLOQUE 4: ESTADO COMPACTO DEL GRUPO ---
+  y += plansH + 14;
+  drawRoundedRect(ctx, pad, y, innerW, groupH, 16);
+  ctx.fillStyle = palette.subtle;
+  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.stroke();
+
+  const groupPct = groupTotalCount > 0 ? Math.round((groupVotedCount / groupTotalCount) * 100) : 0;
+  ctx.font = '700 10.5px "Inter", sans-serif';
+  ctx.fillStyle = palette.inkMuted;
+  ctx.fillText("ESTADO ACTUAL DEL GRUPO", pad + 18, y + 24);
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = palette.ink;
+  ctx.fillText(`${confirmedPlansCount} planes aprobados`, pad + innerW - 18, y + 24);
+  ctx.textAlign = "left";
+
+  ctx.font = '600 13px "Inter", sans-serif';
+  ctx.fillStyle = palette.ink;
+  ctx.fillText(`${groupVotedCount} de ${groupTotalCount} ya votaron (${groupPct}%)`, pad + 18, y + 50);
+
+  // Barra de progreso del grupo
+  const barW = innerW - 36;
+  drawRoundedRect(ctx, pad + 18, y + 64, barW, 10, 999);
+  ctx.fillStyle = palette.border;
+  ctx.fill();
+  if (groupPct > 0) {
+    drawRoundedRect(ctx, pad + 18, y + 64, Math.max(14, (barW * groupPct) / 100), 10, 999);
+    ctx.fillStyle = accent;
+    ctx.fill();
+  }
+
+  // Footer
+  ctx.textAlign = "center";
+  ctx.font = '600 11px "Inter", sans-serif';
+  ctx.fillStyle = palette.inkMuted;
+  ctx.fillText("Posada Chelem 2026 · Pusio.26", W / 2, H - 16);
+  ctx.textAlign = "left";
+
+  const safeSlug = String(name || "mi-resumen")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+
+  return exportCanvasPng({
+    canvas,
+    filename: `pusio26-${safeSlug || "resumen"}.png`,
+    shareTitle: `Resumen de ${name || "Pusio.26"}`,
     onFallbackPreview
   });
 }

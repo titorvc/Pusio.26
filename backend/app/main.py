@@ -18,6 +18,7 @@ except ImportError:  # pragma: no cover
 from .config import RESTRICTED_VOTER_MESSAGE, Settings, get_settings
 from .models import (
     AdminChangeRoleRequest,
+    AdminUpdateEventConfigRequest,
     ContestSubmissionRequest,
     ContestVoteRequest,
     CreateActivityRequest,
@@ -108,6 +109,16 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
     app.dependency_overrides[get_settings] = _get_settings
     require_auth, require_member_or_admin, require_admin, enforce_vote_rate_limit = build_auth_dependencies(_get_repo)
 
+    def _assert_voting_open(user: AuthenticatedUser) -> None:
+        if user.role == "admin":
+            return
+        cfg_state = _get_repo().get_event_config()
+        if not cfg_state.get("is_voting_open", True):
+            raise HTTPException(
+                status_code=status.HTTP_423_LOCKED,
+                detail="Las votaciones cerraron. El plan ya quedó definido para ir al súper.",
+            )
+
     if psycopg is not None:
         async def _handle_db_unavailable(_request: Request, _exc: Exception) -> JSONResponse:
             return JSONResponse(
@@ -164,6 +175,7 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         body: CreateActivityRequest,
         user: AuthenticatedUser = Depends(require_member_or_admin),
     ):
+        _assert_voting_open(user)
         created = _get_repo().create_activity(user.email, body.model_dump())
         _get_repo().log_audit(user.email, user.role, "create_activity", "activity", created["id"], True, {"title": body.title})
         return created
@@ -174,8 +186,15 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         body: VoteActivityRequest,
         user: AuthenticatedUser = Depends(enforce_vote_rate_limit),
     ):
-        updated = _get_repo().vote_activity(activity_id, user.email, body.vote_type)
-        _get_repo().log_audit(user.email, user.role, "vote_activity", "activity", activity_id, True, {"vote": body.vote_type})
+        _assert_voting_open(user)
+        repo_inst = _get_repo()
+        updated = repo_inst.vote_activity(activity_id, user.email, body.vote_type)
+        # Auto-confirmar asistencia para miembros que aún estaban en pending/seen
+        if user.role == "member":
+            u_row = repo_inst.get_user_by_email(user.email)
+            if u_row and u_row.get("attendance") in ("pending", "seen"):
+                repo_inst.update_attendance(user.email, "confirmed")
+        repo_inst.log_audit(user.email, user.role, "vote_activity", "activity", activity_id, True, {"vote": body.vote_type})
         return updated
 
     @app.post("/api/activities/{activity_id}/responsible")
@@ -183,6 +202,7 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         activity_id: int,
         user: AuthenticatedUser = Depends(require_member_or_admin),
     ):
+        _assert_voting_open(user)
         updated = _get_repo().toggle_activity_responsible(activity_id, user.email)
         _get_repo().log_audit(user.email, user.role, "toggle_responsible", "activity", activity_id, True)
         return updated
@@ -237,6 +257,7 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         supply_id: int,
         user: AuthenticatedUser = Depends(require_member_or_admin),
     ):
+        _assert_voting_open(user)
         updated = _get_repo().toggle_supply_claim(supply_id, user.email)
         _get_repo().log_audit(user.email, user.role, "toggle_supply_claim", "supply", supply_id, True)
         return updated
@@ -266,6 +287,7 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         body: CreateBoardGameRequest,
         user: AuthenticatedUser = Depends(require_member_or_admin),
     ):
+        _assert_voting_open(user)
         updated = _get_repo().add_board_game(activity_id, user.email, user.name, body.name, body.bring_it)
         _get_repo().log_audit(user.email, user.role, "add_board_game", "activity", activity_id, True, {"name": body.name})
         return updated
@@ -276,6 +298,7 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         game_id: str,
         user: AuthenticatedUser = Depends(enforce_vote_rate_limit),
     ):
+        _assert_voting_open(user)
         updated = _get_repo().toggle_board_game_vote(activity_id, game_id, user.email)
         _get_repo().log_audit(user.email, user.role, "vote_board_game", "board_game", game_id, True)
         return updated
@@ -286,6 +309,7 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         game_id: str,
         user: AuthenticatedUser = Depends(require_member_or_admin),
     ):
+        _assert_voting_open(user)
         updated = _get_repo().toggle_board_game_owner(activity_id, game_id, user.email, user.name)
         _get_repo().log_audit(user.email, user.role, "toggle_board_game_owner", "board_game", game_id, True)
         return updated
@@ -306,6 +330,7 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         body: UpsertCarRequest,
         user: AuthenticatedUser = Depends(require_member_or_admin),
     ):
+        _assert_voting_open(user)
         car = _get_repo().upsert_car(user.email, user.name, body.model_dump())
         _get_repo().log_audit(user.email, user.role, "upsert_car", "car", car["id"], True, body.model_dump())
         return car
@@ -315,9 +340,19 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         car_id: int,
         user: AuthenticatedUser = Depends(require_member_or_admin),
     ):
+        _assert_voting_open(user)
         car = _get_repo().toggle_car_passenger(car_id, user.email)
         _get_repo().log_audit(user.email, user.role, "toggle_car_passenger", "car", car_id, True)
         return car
+
+    @app.delete("/api/cars/my-seat")
+    def leave_my_car_seat(
+        user: AuthenticatedUser = Depends(require_member_or_admin),
+    ):
+        _assert_voting_open(user)
+        res = _get_repo().leave_car_passenger(user.email)
+        _get_repo().log_audit(user.email, user.role, "leave_car_seat", "car", res.get("left_car_id") or "", True)
+        return res
 
     @app.post("/api/expenses", status_code=status.HTTP_201_CREATED)
     def create_expense(
@@ -347,6 +382,7 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         body: UpdateAttendanceRequest,
         user: AuthenticatedUser = Depends(require_member_or_admin),
     ):
+        _assert_voting_open(user)
         updated = _get_repo().update_attendance(user.email, body.attendance)
         _get_repo().log_audit(user.email, user.role, "update_attendance", "user", user.email, True, {"attendance": body.attendance})
         return updated
@@ -374,6 +410,7 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         body: ContestSubmissionRequest,
         user: AuthenticatedUser = Depends(require_member_or_admin),
     ):
+        _assert_voting_open(user)
         sub = _get_repo().upsert_contest_submission(user.email, body.name, body.robot_config)
         _get_repo().log_audit(user.email, user.role, "upsert_contest_submission", "contest", sub["id"], True)
         return sub
@@ -383,9 +420,28 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
         body: ContestVoteRequest,
         user: AuthenticatedUser = Depends(enforce_vote_rate_limit),
     ):
+        _assert_voting_open(user)
         sub = _get_repo().vote_contest(user.email, body.submission_id)
         _get_repo().log_audit(user.email, user.role, "vote_contest", "contest", body.submission_id, True)
         return sub
+
+    # --- Configuración del evento (Cierre votaciones, fecha Posada, checklist súper) ---
+    @app.patch("/api/admin/event-config")
+    def admin_update_event_config(
+        body: AdminUpdateEventConfigRequest,
+        user: AuthenticatedUser = Depends(require_admin),
+    ):
+        updated = _get_repo().update_event_config(body.model_dump(exclude_none=True))
+        _get_repo().log_audit(
+            user.email,
+            user.role,
+            "admin_update_event_config",
+            "event_config",
+            "global",
+            True,
+            body.model_dump(exclude_none=True),
+        )
+        return updated
 
     # --- Panel Admin (1 clic para cambiar rol de restricted_voter -> member) ---
     @app.patch("/api/admin/users/{target_email}/role")

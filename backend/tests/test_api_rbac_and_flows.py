@@ -245,3 +245,50 @@ def test_boardgames_hub_and_supply_edit_delete_rbac(client: TestClient):
     assert voted.status_code == 200 and len(voted.json()["metadata"]["boardGames"][0]["votes"]) == 2
     assert client.delete(f"/api/activities/{act['id']}/boardgames/{game_id}", headers=alex).status_code == 403
     assert client.delete(f"/api/activities/{act['id']}/boardgames/{game_id}", headers=luis).status_code == 200
+
+
+def test_event_config_voting_lock_and_car_leave(client: TestClient):
+    tito = auth_headers("titorvc08@gmail.com")
+    alex = auth_headers("alejandroaltamiranopuc@gmail.com")
+    luis = auth_headers("mendoza.lpinzon@gmail.com")
+
+    # Bootstrap incluye event_config
+    boot = client.get("/api/bootstrap", headers=tito).json()
+    assert "event_config" in boot
+    assert boot["event_config"]["voting_override"] == "auto"
+
+    # Invitado no puede cambiar event_config
+    assert client.patch("/api/admin/event-config", json={"voting_override": "closed"}, headers=alex).status_code == 403
+
+    # Crear actividad y coche mientras está abierto
+    act = client.post("/api/activities", json={"title": "Fogata"}, headers=tito).json()
+    car = client.put("/api/cars", json={"seats": 3, "departure_zone": "Norte"}, headers=alex).json()
+    assert client.post(f"/api/cars/{car['id']}/passengers", headers=luis).status_code == 200
+
+    # Liberar asiento para "Llego por mi cuenta"
+    left = client.delete("/api/cars/my-seat", headers=luis)
+    assert left.status_code == 200
+    assert left.json()["left_car_id"] == car["id"]
+
+    # Admin cierra votaciones y marca items del súper
+    closed = client.patch(
+        "/api/admin/event-config",
+        json={"voting_override": "closed", "super_checked_ids": [101, 102]},
+        headers=tito,
+    )
+    assert closed.status_code == 200
+    assert closed.json()["is_voting_open"] is False
+    assert closed.json()["super_checked_ids"] == [101, 102]
+
+    # Invitado recibe 423 al intentar votar o tomar coche
+    assert client.post(f"/api/activities/{act['id']}/vote", json={"vote_type": "up"}, headers=alex).status_code == 423
+    assert client.post(f"/api/cars/{car['id']}/passengers", headers=luis).status_code == 423
+
+    # Invitado SÍ puede personalizar su muñequito/color aunque esté cerrada la votación
+    assert client.patch("/api/group/robot", json={"aura_color": "#2563EB"}, headers=alex).status_code == 200
+
+    # Admin sigue pudiendo votar y reabrir
+    assert client.post(f"/api/activities/{act['id']}/vote", json={"vote_type": "up"}, headers=tito).status_code == 200
+    reopened = client.patch("/api/admin/event-config", json={"voting_override": "open"}, headers=tito)
+    assert reopened.status_code == 200 and reopened.json()["is_voting_open"] is True
+    assert client.post(f"/api/activities/{act['id']}/vote", json={"vote_type": "up"}, headers=alex).status_code == 200

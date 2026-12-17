@@ -105,3 +105,14 @@ class ContestVoteRequest(BaseModel):
 class AdminChangeRoleRequest(BaseModel):
     role: RoleType
     reason: str = Field(default="", max_length=200)
+
+
+VotingOverrideType = Literal["auto", "open", "closed"]
+
+
+class AdminUpdateEventConfigRequest(BaseModel):
+    voting_deadline_iso: str | None = Field(default=None, max_length=64)
+    event_start_iso: str | None = Field(default=None, max_length=64)
+    voting_override: VotingOverrideType | None = None
+    super_checked_ids: list[int] | None = None
+

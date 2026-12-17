@@ -1,88 +1,60 @@
-import React from "react";
-import { Sun, Moon, LogOut, HelpCircle } from "lucide-react";
-import { getDaysToChelem } from "../lib/theme";
-
-const NAV_ITEMS = [
-  { id: "plan", label: "Plan" },
-  { id: "logistics", label: "Logística" },
-  { id: "group", label: "El Grupo" }
-];
-
-const ATTENDANCE_LABELS = {
-  confirmed: "Confirmado",
-  pending: "Pendiente",
-  declined: "No voy",
-  seen: "Visto"
-};
+import React, { useEffect, useState } from "react";
+import { Sun, Moon, LogOut, ShoppingCart, Clock, Lock, Palmtree } from "lucide-react";
+import { computeCountdown } from "../lib/countdown";
 
 export default function TopBar({
-  activeTab,
-  onSelectTab,
-  weather,
+  eventConfig,
   theme,
   onToggleTheme,
-  me,
-  attendance = "pending",
-  onOpenHelp,
-  onOpenProfile,
+  isAdmin,
+  onOpenAdmin,
   onSignOut
 }) {
-  const days = getDaysToChelem();
-  const initial = (me && me.name ? me.name[0] : "P").toUpperCase();
-  const statusClass =
-    attendance === "confirmed"
-      ? "is-confirmed"
-      : attendance === "declined"
-      ? "is-declined"
-      : "is-pending";
-  const statusLabel = ATTENDANCE_LABELS[attendance] || "Pendiente";
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const isVotingOpen = eventConfig?.is_voting_open !== false;
+  const voteCd = computeCountdown(eventConfig?.voting_deadline_iso || "2026-12-17T23:59:59-06:00", nowMs);
+  const eventCd = computeCountdown(eventConfig?.event_start_iso || "2026-12-19T10:00:00-06:00", nowMs);
+  const votingClosed = !isVotingOpen || (eventConfig?.voting_override !== "open" && voteCd.expired);
 
   return (
-    <header className="topbar">
+    <header className="topbar topbar-minimal">
       <div className="topbar-left">
         <span className="brand-mark">
           Pusio<span className="brand-dot">.26</span>
         </span>
-        <span className="topbar-sep" aria-hidden="true" />
-        <div className="topbar-meta">
-          <span className="mono" style={{ fontWeight: 600, color: "var(--ink)" }}>
-            {days}d
-          </span>
-          <span>para Chelem</span>
-          {weather && (
-            <>
-              <span className="topbar-sep" aria-hidden="true" />
-              <span className="mono">{weather.tempC}°C</span>
-              <span className="topbar-weather-label">{weather.label}</span>
-            </>
-          )}
+      </div>
+
+      <div className="topbar-countdowns" aria-label="Cuentas regresivas">
+        <div className={`cd-pill ${votingClosed ? "is-closed" : "is-urgent"}`}>
+          {votingClosed ? <Lock size={13} /> : <Clock size={13} />}
+          <span className="cd-label">{votingClosed ? "Votación cerrada" : "Cierre:"}</span>
+          {!votingClosed && <span className="mono cd-value">{voteCd.compact}</span>}
+        </div>
+        <div className="cd-pill is-event">
+          <Palmtree size={13} />
+          <span className="cd-label">Chelem:</span>
+          <span className="mono cd-value">{eventCd.expired ? "¡Hoy!" : eventCd.short}</span>
         </div>
       </div>
 
-      <nav className="desktop-nav" aria-label="Navegación principal">
-        {NAV_ITEMS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`desktop-nav-btn ${activeTab === item.id ? "is-active" : ""}`}
-            aria-current={activeTab === item.id ? "page" : undefined}
-            onClick={() => onSelectTab(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </nav>
-
       <div className="topbar-right">
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={onOpenHelp}
-          title="Cómo funciona Pusio.26"
-          aria-label="Abrir guía rápida"
-        >
-          <HelpCircle size={16} />
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            className="btn btn-sm admin-super-btn"
+            onClick={onOpenAdmin}
+            title="Abrir Lista del Súper y Control Admin"
+          >
+            <ShoppingCart size={14} />
+            <span>Admin / Súper</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -92,21 +64,6 @@ export default function TopBar({
           aria-label="Cambiar tema"
         >
           {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-        </button>
-
-        <button
-          type="button"
-          className="avatar-pill-btn"
-          onClick={onOpenProfile}
-          title={`Abrir mi pase personal, asistencia (${statusLabel}) y resumen`}
-          aria-label={`Abrir mi pase personal y resumen (${me?.name || "Perfil"}, asistencia: ${statusLabel})`}
-        >
-          <span className="avatar-circle">
-            {initial}
-            <span className={`avatar-status-dot ${statusClass}`} aria-hidden="true" />
-          </span>
-          <span className="avatar-pill-name">{me?.name || "Perfil"}</span>
-          <span className="avatar-pill-cue">Mi pase</span>
         </button>
 
         <button

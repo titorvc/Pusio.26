@@ -433,21 +433,87 @@ export function getPersonSuppliesSummary(targetEmail, bootstrap) {
 export function getPersonTravelLine(targetEmail, bootstrap) {
   const email = (targetEmail || "").toLowerCase();
   const cars = bootstrap?.cars || [];
+  const users = bootstrap?.users || [];
+  const userRow = users.find((u) => (u.email || "").toLowerCase() === email);
+  const meta = userRow?.robot_config?._meta || {};
+
   const driven = cars.find((c) => (c.driver_email || "").toLowerCase() === email);
   if (driven) {
     const pax = (driven.passengers || []).map((p) => p.name).filter(Boolean);
     const vehicle = driven.vehicle_name || "su auto";
-    return pax.length > 0 ? `Conduce ${vehicle} · Con: ${pax.join(", ")}` : `Conduce ${vehicle} · Sin pasajeros aún`;
+    const timePart = driven.departure_time ? ` · Salida ${driven.departure_time}` : "";
+    const zonePart = driven.departure_zone ? ` (${driven.departure_zone})` : "";
+    const withPart = pax.length > 0 ? ` · Con: ${pax.join(", ")}` : "";
+    return `Conduce ${vehicle}${timePart}${zonePart}${withPart}`;
   }
   const ridden = cars.find((c) => (c.passengers || []).some((p) => (p.email || "").toLowerCase() === email));
   if (ridden) {
-    const companions = [
-      ridden.driver_name,
-      ...(ridden.passengers || [])
-        .filter((p) => (p.email || "").toLowerCase() !== email)
-        .map((p) => p.name)
-    ].filter(Boolean);
-    return `Viaja con: ${companions.join(", ")}`;
+    const timePart = ridden.departure_time ? ` · Salida ${ridden.departure_time}` : "";
+    const zonePart = ridden.departure_zone ? ` (${ridden.departure_zone})` : "";
+    const others = (ridden.passengers || [])
+      .filter((p) => (p.email || "").toLowerCase() !== email)
+      .map((p) => p.name)
+      .filter(Boolean);
+    const withOthers = others.length > 0 ? ` + ${others.join(", ")}` : "";
+    return `En coche de ${ridden.driver_name}${withOthers}${timePart}${zonePart}`;
   }
-  return "Sin coche asignado aún";
+  if (meta.transport_mode === "own") {
+    return meta.transport_time ? `Llega por su cuenta · ${meta.transport_time}` : "Llega por su cuenta";
+  }
+  return "Sin transporte definido aún";
+}
+
+export function getPersonUnifiedProgress(user, bootstrap) {
+  const email = (user?.email || "").toLowerCase();
+  const activities = (bootstrap?.activities || []).filter((a) => a.decision_status !== "cancelled");
+  const cars = bootstrap?.cars || [];
+  const meta = user?.robot_config?._meta || {};
+
+  const votesCount = activities.reduce(
+    (acc, a) => acc + ((a.votes || []).includes(email) || (a.downvotes || []).includes(email) ? 1 : 0),
+    0
+  );
+  const totalActive = activities.length;
+  const planDone = totalActive === 0 ? true : votesCount >= Math.min(3, totalActive);
+
+  const isDriver = cars.some((c) => (c.driver_email || "").toLowerCase() === email);
+  const isPassenger = cars.some((c) => (c.passengers || []).some((p) => (p.email || "").toLowerCase() === email));
+  const isOwnTransport = meta.transport_mode === "own";
+  const transportDone = isDriver || isPassenger || isOwnTransport;
+
+  const hasCustomRobot = Boolean(
+    user?.robot_config &&
+      Object.keys(user.robot_config).some((k) => k !== "_meta")
+  );
+  const pusioDone = hasCustomRobot || Boolean((user?.custom_title || "").trim());
+
+  const stepsDone = (planDone ? 1 : 0) + (transportDone ? 1 : 0) + (pusioDone ? 1 : 0);
+  const pct = Math.round((stepsDone / 3) * 100);
+
+  let statusLabel = "Pendiente";
+  if (user?.attendance === "declined") {
+    statusLabel = "No asiste";
+  } else if (stepsDone === 3) {
+    statusLabel = "Listo para Chelem";
+  } else if (!planDone) {
+    statusLabel = "Falta votar";
+  } else if (!transportDone) {
+    statusLabel = "Falta transporte";
+  } else {
+    statusLabel = "Falta tu Pus.io";
+  }
+
+  return {
+    planDone,
+    transportDone,
+    pusioDone,
+    stepsDone,
+    pct,
+    votesCount,
+    totalActive,
+    isDriver,
+    isPassenger,
+    isOwnTransport,
+    statusLabel
+  };
 }
