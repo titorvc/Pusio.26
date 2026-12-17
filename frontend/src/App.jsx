@@ -16,7 +16,10 @@ import {
 } from "./lib/optimistic";
 import LoginGate from "./components/LoginGate";
 import TopBar from "./components/TopBar";
-import GuidedFlow from "./components/GuidedFlow";
+import MobileBottomNav from "./components/MobileBottomNav";
+import PlanView from "./components/PlanView";
+import LogisticsView from "./components/LogisticsView";
+import GroupView from "./components/GroupView";
 
 const AdminSuperModal = lazy(() => import("./components/AdminSuperModal"));
 
@@ -110,6 +113,7 @@ export default function App() {
   const [bootstrap, setBootstrap] = useState(null);
   const [loadingData, setLoadingData] = useState(false);
   const [wakingServer, setWakingServer] = useState(false);
+  const [activeTab, setActiveTab] = useState("plan");
   const [adminSuperOpen, setAdminSuperOpen] = useState(false);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const [weather, setWeather] = useState(null);
@@ -527,9 +531,31 @@ export default function App() {
       })
     );
 
+  const handleScanReceipt = async (payload) => {
+    try {
+      const res = await apiRequest("/api/expenses/scan-receipt", {
+        method: "POST",
+        body: payload,
+        token: tokenRef.current,
+        timeoutMs: 30000
+      });
+      if (res?.source === "gemini") {
+        showToast(`Ticket leído: ${res.store} ($${res.total_mxn})`);
+      } else if (res?.reason) {
+        showToast(res.reason);
+      }
+      return res;
+    } catch (err) {
+      showToast(err.detail || "No se pudo escanear el ticket.");
+      return null;
+    }
+  };
+
   return (
     <>
       <TopBar
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
         eventConfig={bootstrap.event_config}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -548,69 +574,147 @@ export default function App() {
           </div>
         )}
 
-        <GuidedFlow
-          bootstrap={bootstrap}
-          theme={theme}
-          onVote={handleVoteActivity}
-          onToggleResponsible={handleToggleResponsible}
-          onToggleSupplyClaim={handleToggleSupplyClaim}
-          onToggleBoardGameOwner={(activityId, gameId) =>
-            runApi(
-              () => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}/owner`, { method: "POST", token }),
-              null,
-              (prev) => applyOptimisticBoardGameOwner(prev, activityId, gameId)
-            )
-          }
-          onAddBoardGame={(activityId, name, bring_it = true) =>
-            runApi(
-              () => apiRequest(`/api/activities/${activityId}/boardgames`, { method: "POST", body: { name, bring_it }, token }),
-              "Juego agregado"
-            )
-          }
-          onTogglePassenger={(carId) =>
-            runApi(
-              () => apiRequest(`/api/cars/${carId}/passengers`, { method: "POST", token }),
-              "Transporte actualizado",
-              (prev) => applyOptimisticCarPassenger(prev, carId)
-            )
-          }
-          onSelectOwnTransport={handleSelectOwnTransport}
-          onUpsertCar={(payload) =>
-            runApi(() => apiRequest("/api/cars", { method: "PUT", body: payload, token }), "Coche guardado")
-          }
-          onUpdateAttendance={(attendance) =>
-            runApi(
-              () => apiRequest("/api/group/attendance", { method: "PATCH", body: { attendance }, token }),
-              "Asistencia actualizada",
-              (prev) => applyOptimisticAttendance(prev, attendance)
-            )
-          }
-          onSaveRobot={(payload) =>
-            runApi(
-              () => apiRequest("/api/group/robot", { method: "PATCH", body: payload, token }),
-              null
-            )
-          }
-          onSubmitContest={(name, robot_config) =>
-            runApi(
-              () => apiRequest("/api/contest/submissions", { method: "PUT", body: { name, robot_config }, token }),
-              "¡Tu Pus.io ya está arriba!"
-            )
-          }
-          onVoteContest={(submission_id) =>
-            runApi(
-              () => apiRequest("/api/contest/vote", { method: "POST", body: { submission_id }, token }),
-              "Voto registrado",
-              (prev) => applyOptimisticContestVote(prev, submission_id)
-            )
-          }
-          onRestrictedAttempt={() => showToast(me.restricted_message)}
-        />
+        {activeTab === "plan" && (
+          <PlanView
+            bootstrap={bootstrap}
+            onVoteActivity={handleVoteActivity}
+            onCreateActivity={(payload) =>
+              runApi(() => apiRequest("/api/activities", { method: "POST", body: payload, token: tokenRef.current }), "Propuesta publicada")
+            }
+            onAdminSetStatus={(id, decision_status) =>
+              runApi(
+                () => apiRequest(`/api/activities/${id}/status`, { method: "PATCH", body: { decision_status }, token: tokenRef.current }),
+                "Estado actualizado"
+              )
+            }
+            onUpdateSchedule={handleUpdateSchedule}
+            onToggleResponsible={handleToggleResponsible}
+            onDeleteActivity={(id) =>
+              runApi(() => apiRequest(`/api/activities/${id}`, { method: "DELETE", token: tokenRef.current }), "Actividad eliminada")
+            }
+            onToggleSupplyClaim={handleToggleSupplyClaim}
+            onCreateBasicSupply={(payload) =>
+              runApi(() => apiRequest("/api/supplies", { method: "POST", body: payload, token }), "Insumo agregado")
+            }
+            onUpdateSupply={(id, payload) =>
+              runApi(() => apiRequest(`/api/supplies/${id}`, { method: "PATCH", body: payload, token }), "Insumo actualizado")
+            }
+            onDeleteSupply={(id) =>
+              runApi(() => apiRequest(`/api/supplies/${id}`, { method: "DELETE", token }), "Insumo eliminado")
+            }
+            onAddBoardGame={(activityId, payload) =>
+              runApi(() => apiRequest(`/api/activities/${activityId}/boardgames`, { method: "POST", body: payload, token }), "Juego agregado")
+            }
+            onToggleBoardGameVote={(activityId, gameId) =>
+              runApi(
+                () => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}/vote`, { method: "POST", token }),
+                null,
+                (prev) => applyOptimisticBoardGameVote(prev, activityId, gameId)
+              )
+            }
+            onToggleBoardGameOwner={(activityId, gameId) =>
+              runApi(
+                () => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}/owner`, { method: "POST", token }),
+                null,
+                (prev) => applyOptimisticBoardGameOwner(prev, activityId, gameId)
+              )
+            }
+            onDeleteBoardGame={(activityId, gameId) =>
+              runApi(() => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}`, { method: "DELETE", token }), "Juego quitado")
+            }
+            onSuggestSupplies={async (payload) => {
+              try {
+                return await apiRequest("/api/activities/suggest-supplies", { method: "POST", body: payload, token });
+              } catch (err) {
+                showToast(err.detail || "No se pudieron generar sugerencias.");
+                return null;
+              }
+            }}
+            onNavigateTab={setActiveTab}
+            onRestrictedAttempt={() => showToast(me.restricted_message)}
+          />
+        )}
+
+        {activeTab === "logistics" && (
+          <LogisticsView
+            bootstrap={bootstrap}
+            onUpsertCar={(payload) =>
+              runApi(() => apiRequest("/api/cars", { method: "PUT", body: payload, token }), "Coche guardado")
+            }
+            onToggleCarPassenger={(carId) =>
+              runApi(
+                () => apiRequest(`/api/cars/${carId}/passengers`, { method: "POST", token }),
+                "Asiento actualizado",
+                (prev) => applyOptimisticCarPassenger(prev, carId)
+              )
+            }
+            onSelectOwnTransport={handleSelectOwnTransport}
+            onToggleSupplyClaim={handleToggleSupplyClaim}
+            onToggleBoardGameOwner={(activityId, gameId) =>
+              runApi(
+                () => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}/owner`, { method: "POST", token }),
+                null,
+                (prev) => applyOptimisticBoardGameOwner(prev, activityId, gameId)
+              )
+            }
+            onAddBoardGame={(activityId, name, bring_it = true) =>
+              runApi(
+                () => apiRequest(`/api/activities/${activityId}/boardgames`, { method: "POST", body: { name, bring_it }, token }),
+                "Juego agregado"
+              )
+            }
+            onCreateBasicSupply={(payload) =>
+              runApi(() => apiRequest("/api/supplies", { method: "POST", body: payload, token }), "Agregado a la Lista del Súper")
+            }
+            onUpdateEventConfig={handleUpdateEventConfig}
+            onCreateExpense={(payload) =>
+              runApi(() => apiRequest("/api/expenses", { method: "POST", body: payload, token }), "Gasto registrado")
+            }
+            onDeleteExpense={(expId) =>
+              runApi(() => apiRequest(`/api/expenses/${expId}`, { method: "DELETE", token }), "Gasto eliminado")
+            }
+            onScanReceipt={handleScanReceipt}
+            onNavigateTab={setActiveTab}
+            onRestrictedAttempt={() => showToast(me.restricted_message)}
+            onCopySuccess={(msg) => showToast(msg)}
+          />
+        )}
+
+        {activeTab === "group" && (
+          <GroupView
+            bootstrap={bootstrap}
+            theme={theme}
+            onUpdateAttendance={(attendance) =>
+              runApi(
+                () => apiRequest("/api/group/attendance", { method: "PATCH", body: { attendance }, token }),
+                "Asistencia actualizada",
+                (prev) => applyOptimisticAttendance(prev, attendance)
+              )
+            }
+            onSaveRobot={(payload) =>
+              runApi(
+                () => apiRequest("/api/group/robot", { method: "PATCH", body: payload, token }),
+                null
+              )
+            }
+            onSubmitContest={(payload) =>
+              runApi(() => apiRequest("/api/contest/submissions", { method: "PUT", body: payload, token }), "¡Tu Pus.io ya está arriba!")
+            }
+            onVoteContest={(submission_id) =>
+              runApi(
+                () => apiRequest("/api/contest/vote", { method: "POST", body: { submission_id }, token }),
+                "Voto registrado",
+                (prev) => applyOptimisticContestVote(prev, submission_id)
+              )
+            }
+            onRestrictedAttempt={() => showToast(me.restricted_message)}
+          />
+        )}
       </main>
 
       {me.role === "admin" && adminSuperOpen && (
         <ChunkErrorBoundary onClose={() => setAdminSuperOpen(false)}>
-          <Suspense fallback={<ModalSuspenseFallback label="Cargando Lista del Súper..." />}>
+          <Suspense fallback={<ModalSuspenseFallback label="Cargando control..." />}>
             <AdminSuperModal
               open={adminSuperOpen}
               bootstrap={bootstrap}
@@ -629,6 +733,8 @@ export default function App() {
           </Suspense>
         </ChunkErrorBoundary>
       )}
+
+      <MobileBottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
 
       {toast && (
         <div className="toast-bar" role="status" aria-live="polite">

@@ -8,7 +8,8 @@ import {
   GripVertical,
   UserCheck,
   UserPlus,
-  Check
+  Check,
+  ArrowRight
 } from "lucide-react";
 
 const ProposeModal = lazy(() => import("./ProposeModal"));
@@ -310,6 +311,7 @@ export default function PlanView({
   onToggleBoardGameOwner,
   onDeleteBoardGame,
   onSuggestSupplies,
+  onNavigateTab,
   onRestrictedAttempt
 }) {
   const [boardFilter, setBoardFilter] = useState("all"); // 'all' | 'confirmed' | 'proposed'
@@ -380,13 +382,15 @@ export default function PlanView({
           ))}
         </div>
 
-        <button
-          type="button"
-          className="btn btn-primary btn-sm"
-          onClick={() => (isRestricted ? onRestrictedAttempt() : setProposeOpen(true))}
-        >
-          <Plus size={14} /> Proponer
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => setProposeOpen(true)}
+          >
+            <Plus size={14} /> Proponer
+          </button>
+        )}
       </div>
 
       {STAGES.map((st) => {
@@ -555,6 +559,14 @@ export default function PlanView({
             />
           </Suspense>
         </PlanChunkErrorBoundary>
+      )}
+      {onNavigateTab && (
+        <div className="flow-next-strip">
+          <button type="button" className="btn btn-sm flow-next-btn" onClick={() => onNavigateTab("logistics")}>
+            <span>Siguiente: Logística (Coches, Equipo y Súper)</span>
+            <ArrowRight size={14} />
+          </button>
+        </div>
       )}
     </section>
   );

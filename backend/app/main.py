@@ -25,6 +25,7 @@ from .models import (
     CreateBoardGameRequest,
     CreateExpenseRequest,
     CreateSupplyRequest,
+    ScanReceiptRequest,
     SuggestSuppliesRequest,
     UpdateActivityScheduleRequest,
     UpdateActivityStatusRequest,
@@ -35,6 +36,7 @@ from .models import (
     VoteActivityRequest,
 )
 from .security import AuthenticatedUser, build_auth_dependencies
+from .services.gemini_receipt import scan_receipt_with_gemini
 from .services.gemini_supplies import suggest_supplies_with_gemini
 from .services.splitwise import compute_settlement_and_equity
 from .storage import MemoryRepository, PostgresRepository
@@ -375,6 +377,34 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
     def get_settlement(user: AuthenticatedUser = Depends(require_auth)):
         state = _get_repo().get_bootstrap_state()
         return compute_settlement_and_equity(state["users"], state["expenses"], state["supplies"], state["activities"])
+
+    @app.post("/api/expenses/scan-receipt")
+    def scan_receipt(
+        body: ScanReceiptRequest,
+        user: AuthenticatedUser = Depends(require_admin),
+    ):
+        state = _get_repo().get_bootstrap_state()
+        supplies_catalog = [
+            {"id": s["id"], "name": s["name"]}
+            for s in state.get("supplies", [])
+            if not s.get("is_non_edible")
+        ]
+        result = scan_receipt_with_gemini(
+            body.image_base64,
+            body.mime_type,
+            supplies_catalog,
+            _get_settings(),
+        )
+        _get_repo().log_audit(
+            user.email,
+            user.role,
+            "scan_receipt",
+            "expense",
+            result.get("store", ""),
+            True,
+            {"source": result.get("source"), "matched": len(result.get("matched_supply_ids") or [])},
+        )
+        return result
 
     # --- El Grupo & Concurso Pus.io ---
     @app.patch("/api/group/attendance")

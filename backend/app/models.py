@@ -116,3 +116,9 @@ class AdminUpdateEventConfigRequest(BaseModel):
     voting_override: VotingOverrideType | None = None
     super_checked_ids: list[int] | None = None
 
+
+class ScanReceiptRequest(BaseModel):
+    image_base64: str = Field(..., min_length=20, max_length=12_000_000)
+    mime_type: str = Field(default="image/jpeg", max_length=40)
+
+

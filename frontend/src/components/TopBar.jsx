@@ -1,8 +1,16 @@
 import React, { useEffect, useState } from "react";
-import { Sun, Moon, LogOut, ShoppingCart, Clock, Lock, Palmtree } from "lucide-react";
+import { Sun, Moon, LogOut, Sliders, Lock } from "lucide-react";
 import { computeCountdown } from "../lib/countdown";
 
+const NAV_ITEMS = [
+  { id: "plan", label: "Plan" },
+  { id: "logistics", label: "Logística" },
+  { id: "group", label: "El Grupo" }
+];
+
 export default function TopBar({
+  activeTab,
+  onSelectTab,
   eventConfig,
   theme,
   onToggleTheme,
@@ -23,36 +31,53 @@ export default function TopBar({
   const votingClosed = !isVotingOpen || (eventConfig?.voting_override !== "open" && voteCd.expired);
 
   return (
-    <header className="topbar topbar-minimal">
+    <header className="topbar">
       <div className="topbar-left">
         <span className="brand-mark">
           Pusio<span className="brand-dot">.26</span>
         </span>
+        <span className="topbar-sep" aria-hidden="true" />
+        <div className="topbar-meta">
+          {votingClosed ? (
+            <span className="topbar-cd-closed">
+              <Lock size={12} /> Cerrado
+            </span>
+          ) : (
+            <span className="topbar-cd-open" title="Tiempo restante para votar">
+              Cierre <strong className="mono">{voteCd.compact}</strong>
+            </span>
+          )}
+          <span className="topbar-sep" aria-hidden="true" />
+          <span className="topbar-cd-event" title="Tiempo restante para la Posada en Chelem">
+            Chelem <strong className="mono">{eventCd.expired ? "Hoy" : eventCd.short}</strong>
+          </span>
+        </div>
       </div>
 
-      <div className="topbar-countdowns" aria-label="Cuentas regresivas">
-        <div className={`cd-pill ${votingClosed ? "is-closed" : "is-urgent"}`}>
-          {votingClosed ? <Lock size={13} /> : <Clock size={13} />}
-          <span className="cd-label">{votingClosed ? "Votación cerrada" : "Cierre:"}</span>
-          {!votingClosed && <span className="mono cd-value">{voteCd.compact}</span>}
-        </div>
-        <div className="cd-pill is-event">
-          <Palmtree size={13} />
-          <span className="cd-label">Chelem:</span>
-          <span className="mono cd-value">{eventCd.expired ? "¡Hoy!" : eventCd.short}</span>
-        </div>
-      </div>
+      <nav className="desktop-nav" aria-label="Navegación principal">
+        {NAV_ITEMS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`desktop-nav-btn ${activeTab === item.id ? "is-active" : ""}`}
+            aria-current={activeTab === item.id ? "page" : undefined}
+            onClick={() => onSelectTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
 
       <div className="topbar-right">
         {isAdmin && (
           <button
             type="button"
-            className="btn btn-sm admin-super-btn"
+            className="btn btn-sm"
             onClick={onOpenAdmin}
-            title="Abrir Lista del Súper y Control Admin"
+            title="Control de votaciones, radar y mensaje WhatsApp"
           >
-            <ShoppingCart size={14} />
-            <span>Admin / Súper</span>
+            <Sliders size={14} />
+            <span className="topbar-admin-label">Control</span>
           </button>
         )}
 
