@@ -289,7 +289,7 @@ export default function GroupView({
             className="btn btn-primary btn-sm"
             onClick={() => (isRestricted ? onRestrictedAttempt() : onUpdateAttendance("confirmed"))}
           >
-            <Check size={14} /> Confirmar asistencia
+            Confirmar asistencia
           </button>
         )}
 
@@ -299,7 +299,7 @@ export default function GroupView({
             className="btn btn-primary btn-sm"
             onClick={() => (isRestricted ? onRestrictedAttempt() : setStudioMode("contest"))}
           >
-            <Trophy size={14} /> {mySubmission ? "Editar mi Pus.io" : "Postular mi Pus.io"}
+            {mySubmission ? "Editar mi Pus.io" : "Subir mi Pus.io"}
           </button>
         )}
       </div>
@@ -331,7 +331,7 @@ export default function GroupView({
                     className={`btn btn-sm ${customizerOpen ? "btn-primary" : ""}`}
                     onClick={() => setCustomizerOpen((v) => !v)}
                   >
-                    <Sliders size={14} /> {customizerOpen ? "Listo" : "Personalizar"}
+                    {customizerOpen ? "Ocultar editor" : "Personalizar"}
                   </button>
                 )}
                 <button
@@ -340,7 +340,7 @@ export default function GroupView({
                   onClick={handleDownloadSummary}
                   disabled={exporting}
                 >
-                  <Download size={14} /> {exporting ? "Generando..." : "Resumen PNG"}
+                  {exporting ? "Generando..." : "Descargar PNG"}
                 </button>
               </div>
             </div>
@@ -369,7 +369,7 @@ export default function GroupView({
                       schedulePersistRobot(next, effectiveTitle, selectedColor);
                     }}
                   >
-                    <Shuffle size={13} /> Aleatorio
+                    Aleatorio
                   </button>
                 </div>
 

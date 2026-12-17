@@ -3295,3 +3295,160 @@ h1, h2, h3, h4, .brand-mark, .bento-title, .stage-title, .activity-title {
     display: none;
   }
 }
+
+
+/* ============================================================================
+   PUSIO.26 — BARRA GUÍA 1→2→3, TEXTO PRIMERO, TOGGLES DE LISTAS Y ELIMINAR
+   ============================================================================ */
+
+.nav-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-step-num,
+.journey-step-num,
+.mobile-nav-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 999px;
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+}
+
+.desktop-nav-btn.is-active .nav-step-num,
+.journey-tab-btn.is-active .journey-step-num,
+.mobile-nav-btn.is-active .mobile-nav-num {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.topbar-text-btn {
+  font-size: 0.78rem;
+  padding: 5px 10px;
+}
+
+/* Barra guía 1 · Plan → 2 · Logística → 3 · El Grupo siempre visible bajo el header */
+.journey-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 56px;
+  z-index: 25;
+}
+
+.journey-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  min-height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  color: var(--ink-secondary);
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.journey-tab-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.journey-tab-btn.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.journey-arrow {
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+  user-select: none;
+}
+
+.flow-next-cta {
+  padding: 10px 18px;
+  min-height: 42px;
+  font-weight: 600;
+}
+
+.toggle-state-text {
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.text-danger-btn {
+  background: transparent;
+  border: none;
+  color: var(--danger);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.text-danger-btn:hover {
+  background: var(--danger-soft);
+}
+
+.row-actions-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Acordeón limpio por sección en Súper y Gastos */
+.super-accordion-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.super-accordion-item {
+  border-top: 1px solid var(--border);
+}
+
+.super-accordion-item:first-child {
+  border-top: none;
+}
+
+.super-accordion-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 2px;
+  min-height: 44px;
+  background: transparent;
+  border: none;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+}
+
+@media (min-width: 769px) {
+  .journey-subbar {
+    display: none;
+  }
+}

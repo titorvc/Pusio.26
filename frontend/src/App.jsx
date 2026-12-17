@@ -650,6 +650,9 @@ export default function App() {
             }
             onSelectOwnTransport={handleSelectOwnTransport}
             onToggleSupplyClaim={handleToggleSupplyClaim}
+            onDeleteSupply={(supId) =>
+              runApi(() => apiRequest(`/api/supplies/${supId}`, { method: "DELETE", token }), "Insumo eliminado")
+            }
             onToggleBoardGameOwner={(activityId, gameId) =>
               runApi(
                 () => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}/owner`, { method: "POST", token }),
@@ -662,6 +665,9 @@ export default function App() {
                 () => apiRequest(`/api/activities/${activityId}/boardgames`, { method: "POST", body: { name, bring_it }, token }),
                 "Juego agregado"
               )
+            }
+            onDeleteBoardGame={(activityId, gameId) =>
+              runApi(() => apiRequest(`/api/activities/${activityId}/boardgames/${encodeURIComponent(gameId)}`, { method: "DELETE", token }), "Juego eliminado")
             }
             onCreateBasicSupply={(payload) =>
               runApi(() => apiRequest("/api/supplies", { method: "POST", body: payload, token }), "Agregado a la Lista del Súper")

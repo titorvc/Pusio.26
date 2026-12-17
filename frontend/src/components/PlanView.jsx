@@ -85,6 +85,7 @@ const ActivityCard = React.memo(
     act,
     isFood,
     canMove,
+    isAdmin,
     myEmail,
     isRestricted,
     onDragStart,
@@ -92,6 +93,7 @@ const ActivityCard = React.memo(
     onSelect,
     onVote,
     onToggleResponsible,
+    onDeleteActivity,
     onRestrictedAttempt
   }) {
     const isConfirmed = act.decision_status === "confirmed";
@@ -177,14 +179,26 @@ const ActivityCard = React.memo(
               <span className="mono">{act.approx_time}</span>
               {isConfirmed ? (
                 hasResponsible ? (
-                  <span className="status-badge is-confirmed" style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-                    <Check size={11} strokeWidth={2.5} /> Lista
-                  </span>
+                  <span className="status-badge is-confirmed">Lista</span>
                 ) : (
                   <span className="status-badge is-needs-owner">Confirmada</span>
                 )
               ) : (
                 <span className="status-badge is-proposed">En votación</span>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="text-danger-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (window.confirm(`¿Eliminar "${act.title}" y sus insumos?`)) {
+                      onDeleteActivity(act.id);
+                    }
+                  }}
+                >
+                  Eliminar
+                </button>
               )}
             </div>
           </div>
@@ -203,13 +217,11 @@ const ActivityCard = React.memo(
                     onClick={() => (isRestricted ? onRestrictedAttempt() : onToggleResponsible(act.id))}
                     title="Toca para soltar"
                   >
-                    <UserCheck size={13} />
-                    <span>{act.responsible_name}</span>
+                    <span>A cargo: {act.responsible_name}</span>
                   </button>
                 ) : (
                   <span className="responsible-pill">
-                    <UserCheck size={13} />
-                    <span>{act.responsible_name}</span>
+                    <span>A cargo: {act.responsible_name}</span>
                   </span>
                 )
               ) : (
@@ -218,7 +230,7 @@ const ActivityCard = React.memo(
                   className="btn btn-sm btn-accent"
                   onClick={() => (isRestricted ? onRestrictedAttempt() : onToggleResponsible(act.id))}
                 >
-                  <UserPlus size={13} /> Me encargo
+                  Encargarme
                 </button>
               )
             ) : (
@@ -230,7 +242,7 @@ const ActivityCard = React.memo(
                   aria-pressed={hasUp}
                   aria-label={`Votar a favor de ${act.title}`}
                 >
-                  <ThumbsUp size={13} />
+                  <span>Sí</span>
                   <span className="mono">{(act.votes || []).length}</span>
                 </button>
                 <button
@@ -240,7 +252,7 @@ const ActivityCard = React.memo(
                   aria-pressed={hasDown}
                   aria-label={`Votar en contra de ${act.title}`}
                 >
-                  <ThumbsDown size={13} />
+                  <span>No</span>
                   <span className="mono">{(act.downvotes || []).length}</span>
                 </button>
               </>
@@ -278,6 +290,7 @@ const ActivityCard = React.memo(
     prev.act === next.act &&
     prev.isFood === next.isFood &&
     prev.canMove === next.canMove &&
+    prev.isAdmin === next.isAdmin &&
     prev.myEmail === next.myEmail &&
     prev.isRestricted === next.isRestricted &&
     prev.onVote === next.onVote &&
@@ -388,7 +401,7 @@ export default function PlanView({
             className="btn btn-primary btn-sm"
             onClick={() => setProposeOpen(true)}
           >
-            <Plus size={14} /> Proponer
+            + Proponer
           </button>
         )}
       </div>
@@ -407,6 +420,7 @@ export default function PlanView({
               act={act}
               isFood={isFood}
               canMove={canMove}
+              isAdmin={isAdmin}
               myEmail={myEmail}
               isRestricted={isRestricted}
               onDragStart={handleCardDragStart}
@@ -414,6 +428,7 @@ export default function PlanView({
               onSelect={handleCardSelect}
               onVote={onVoteActivity}
               onToggleResponsible={onToggleResponsible}
+              onDeleteActivity={onDeleteActivity}
               onRestrictedAttempt={onRestrictedAttempt}
             />
           );
@@ -562,9 +577,8 @@ export default function PlanView({
       )}
       {onNavigateTab && (
         <div className="flow-next-strip">
-          <button type="button" className="btn btn-sm flow-next-btn" onClick={() => onNavigateTab("logistics")}>
-            <span>Siguiente: Logística (Coches, Equipo y Súper)</span>
-            <ArrowRight size={14} />
+          <button type="button" className="btn btn-primary flow-next-cta" onClick={() => onNavigateTab("logistics")}>
+            Continuar a 2 · Logística →
           </button>
         </div>
       )}

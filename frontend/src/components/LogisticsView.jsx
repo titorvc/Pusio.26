@@ -1,23 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
 import {
-  CarFront,
-  Clock,
-  MapPin,
-  Users,
-  Check,
-  Navigation,
-  Backpack,
-  ShoppingCart,
-  Camera,
-  Plus,
-  Copy,
-  Trash2,
-  ArrowRight,
-  ChevronDown,
-  ChevronUp,
-  Dices
-} from "lucide-react";
-import {
   buildSupermarketGroups,
   buildSupermarketPlainText,
   isEquipmentSupply
@@ -32,14 +14,48 @@ function fileToBase64(file) {
   });
 }
 
+function canonicalEquipmentMeta(rawName) {
+  const low = String(rawName || "").trim().toLowerCase();
+  if (low.includes("multicontacto") || low.includes("extensi")) {
+    return { key: "__ext_multi__", label: "Extensión eléctrica y multicontacto" };
+  }
+  if (low.includes("hdmi")) {
+    return { key: "__hdmi__", label: "Cable HDMI" };
+  }
+  if (low.includes("bocina") || low.includes("sonido")) {
+    return { key: "__bocina__", label: "Bocina / Equipo de sonido" };
+  }
+  if (low.includes("controlador dj") || low.includes("dj set") || low === "laptop") {
+    return { key: "__dj_laptop__", label: "Controlador DJ y Laptop" };
+  }
+  if (low.includes("proyector")) {
+    return { key: "__proyector__", label: "Proyector" };
+  }
+  if (low.includes("coordinaci") || low.includes("montaje")) {
+    return { key: "__coord__", label: "Coordinación y montaje" };
+  }
+  if (low.includes("control") || low.includes("mando")) {
+    return { key: "__mandos__", label: "Controles / mandos extra" };
+  }
+  if (low.includes("consola") || low.includes("switch") || low.includes("xbox") || low.includes("ps5")) {
+    return { key: "__consola__", label: "Consola de videojuegos" };
+  }
+  if (low.includes("hielera")) {
+    return { key: "__hielera__", label: "Hielera" };
+  }
+  return { key: low, label: String(rawName || "").trim() };
+}
+
 export default function LogisticsView({
   bootstrap,
   onUpsertCar,
   onToggleCarPassenger,
   onSelectOwnTransport,
   onToggleSupplyClaim,
+  onDeleteSupply,
   onToggleBoardGameOwner,
   onAddBoardGame,
+  onDeleteBoardGame,
   onCreateBasicSupply,
   onUpdateEventConfig,
   onCreateExpense,
@@ -88,6 +104,12 @@ export default function LogisticsView({
   const [carNotes, setCarNotes] = useState(myCar?.notes || "");
   const [savingCar, setSavingCar] = useState(false);
 
+  // Toggles de listas colapsables (para no saturar visualmente)
+  const [equipOpen, setEquipOpen] = useState(true);
+  const [gamesOpen, setGamesOpen] = useState(true);
+  const [openSuperCats, setOpenSuperCats] = useState(() => ({ "Bebidas y Hielo": true }));
+  const [expensesOpen, setExpensesOpen] = useState(true);
+
   // Estado Equipo / Juegos
   const [newGameName, setNewGameName] = useState("");
   const [addingGame, setAddingGame] = useState(false);
@@ -121,20 +143,45 @@ export default function LogisticsView({
     [superGroups, checkedSet]
   );
 
-  // Equipo (solo no comestible / físico) + Juegos de mesa
   const userByEmail = useMemo(
     () => new Map(users.map((u) => [(u.email || "").toLowerCase(), u.name])),
     [users]
   );
+
+  // Equipo deduplicado (elimina duplicados como multicontacto/extensión, HDMI, bocina, etc.)
   const equipmentSupplies = useMemo(() => {
     const actById = new Map(activities.map((a) => [a.id, a]));
-    return (bootstrap.supplies || [])
+    const byKey = new Map();
+
+    (bootstrap.supplies || [])
       .filter((s) => isEquipmentSupply(s))
       .filter((s) => !s.activity_id || actById.has(s.activity_id))
-      .map((s) => ({
-        ...s,
-        activityTitle: s.activity_id ? actById.get(s.activity_id)?.title || "Actividad" : "General"
-      }));
+      .forEach((s) => {
+        const { key, label } = canonicalEquipmentMeta(s.name);
+        if (!key) return;
+        const src = s.activity_id ? actById.get(s.activity_id)?.title || "Actividad" : "General";
+        const claimers = (s.claimers || []).map((em) => String(em).toLowerCase());
+
+        if (byKey.has(key)) {
+          const entry = byKey.get(key);
+          entry.ids.push(s.id);
+          if (!entry.sources.includes(src)) entry.sources.push(src);
+          claimers.forEach((em) => {
+            if (!entry.claimers.includes(em)) entry.claimers.push(em);
+          });
+        } else {
+          byKey.set(key, {
+            key,
+            id: s.id,
+            ids: [s.id],
+            name: label,
+            sources: [src],
+            claimers: [...claimers]
+          });
+        }
+      });
+
+    return Array.from(byKey.values()).sort((a, b) => a.name.localeCompare(b.name, "es"));
   }, [bootstrap.supplies, activities]);
 
   const boardGameActivity = useMemo(
@@ -167,6 +214,10 @@ export default function LogisticsView({
   const totalSpent = Number(settlement.total_community_mxn || 0);
   const perPerson = Number(settlement.fair_share_mxn || 0);
 
+  const toggleSuperCat = (cat) => {
+    setOpenSuperCats((prev) => ({ ...prev, [cat]: !prev[cat] }));
+  };
+
   const handleSaveCar = async (e) => {
     e.preventDefault();
     if (isRestricted) return onRestrictedAttempt?.();
@@ -195,6 +246,14 @@ export default function LogisticsView({
       setNewGameName("");
     } finally {
       setAddingGame(false);
+    }
+  };
+
+  const handleDeleteEquipmentGroup = async (entry) => {
+    if (!isAdmin || !onDeleteSupply) return;
+    if (!window.confirm(`¿Eliminar "${entry.name}" de la lista de equipo?`)) return;
+    for (const sid of entry.ids) {
+      await onDeleteSupply(sid);
     }
   };
 
@@ -261,12 +320,10 @@ export default function LogisticsView({
       });
       if (res) {
         setScanResult(res);
-        // Auto-marcar los artículos detectados en el carrito
         if (Array.isArray(res.matched_supply_ids) && res.matched_supply_ids.length > 0) {
           const merged = new Set([...checkedSet, ...res.matched_supply_ids]);
           onUpdateEventConfig({ super_checked_ids: Array.from(merged) });
         }
-        // Pre-llenar el formulario de gasto con tienda y total detectados
         if (res.total_mxn > 0) {
           setExpTitle(`Súper · ${res.store || "Ticket"}`);
           setExpAmount(String(res.total_mxn));
@@ -304,7 +361,7 @@ export default function LogisticsView({
             className={`segmented-btn ${subTab === "cars" ? "is-active" : ""}`}
             onClick={() => setSubTab("cars")}
           >
-            <CarFront size={14} /> Coches
+            Coches
           </button>
           <button
             type="button"
@@ -313,7 +370,7 @@ export default function LogisticsView({
             className={`segmented-btn ${subTab === "equipment" ? "is-active" : ""}`}
             onClick={() => setSubTab("equipment")}
           >
-            <Backpack size={14} /> Equipo
+            Qué se lleva
           </button>
           <button
             type="button"
@@ -322,7 +379,7 @@ export default function LogisticsView({
             className={`segmented-btn ${subTab === "super" ? "is-active" : ""}`}
             onClick={() => setSubTab("super")}
           >
-            <ShoppingCart size={14} /> Súper y Gastos
+            Súper y Gastos
           </button>
         </div>
       </div>
@@ -349,17 +406,13 @@ export default function LogisticsView({
                       <h3 className="car-clean-title">{car.vehicle_name || "Auto"}</h3>
                     </div>
                     <span className="mono car-clean-seats">
-                      <Users size={12} /> {taken}/{total}
+                      {taken}/{total} lugares
                     </span>
                   </div>
 
                   <div className="car-clean-meta">
-                    <span className="time-badge">
-                      <Clock size={12} /> {car.departure_time || "Por confirmar"}
-                    </span>
-                    <span className="helper-text" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-                      <MapPin size={12} /> {car.departure_zone || "Mérida"}
-                    </span>
+                    <span className="time-badge">Salida: {car.departure_time || "Por confirmar"}</span>
+                    <span className="helper-text">{car.departure_zone || "Mérida"}</span>
                   </div>
 
                   {car.notes && <p className="helper-text" style={{ margin: "4px 0 0" }}>{car.notes}</p>}
@@ -379,7 +432,7 @@ export default function LogisticsView({
                   <div className="car-clean-footer">
                     {isDriver ? (
                       <span className="helper-text" style={{ fontWeight: 600, color: "var(--accent)" }}>
-                        <Check size={13} style={{ verticalAlign: "-2px" }} /> Tú conduces
+                        Tú conduces este coche
                       </span>
                     ) : (
                       <button
@@ -389,7 +442,7 @@ export default function LogisticsView({
                         disabled={!canWrite || Boolean(myCar) || (isFull && !isPassenger)}
                         onClick={() => (isRestricted ? onRestrictedAttempt?.() : onToggleCarPassenger(car.id))}
                       >
-                        {isPassenger ? "Voy aquí · Bajarme" : isFull ? "Lleno" : "Subirme"}
+                        {isPassenger ? "Voy aquí (Bajarme)" : isFull ? "Lleno" : "Subirme a este coche"}
                       </button>
                     )}
                   </div>
@@ -402,10 +455,7 @@ export default function LogisticsView({
                 <div className="car-clean-top">
                   <div>
                     <span className="bento-eyebrow">Independiente</span>
-                    <h3 className="car-clean-title">
-                      <Navigation size={15} style={{ verticalAlign: "-2px", marginRight: 5 }} />
-                      Llego por mi cuenta
-                    </h3>
+                    <h3 className="car-clean-title">Llego por mi cuenta</h3>
                   </div>
                   {isOwnMode && <span className="minimal-tag is-accent">Elegido</span>}
                 </div>
@@ -443,7 +493,7 @@ export default function LogisticsView({
                 onClick={() => setCarFormOpen((v) => !v)}
               >
                 <span>{myCar ? "Editar mi coche (hora, zona, asientos)" : "+ Ofrecer mi coche"}</span>
-                {carFormOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                <span className="toggle-state-text">{carFormOpen ? "Ocultar" : "Abrir"}</span>
               </button>
               {carFormOpen && (
                 <form className="minimal-form-body" onSubmit={handleSaveCar}>
@@ -503,112 +553,152 @@ export default function LogisticsView({
         </div>
       )}
 
-      {/* SUB-VISTA 2: EQUIPO Y JUEGOS */}
+      {/* SUB-VISTA 2: QUÉ SE LLEVA (EQUIPO DEDUPLICADO + JUEGOS, CON TOGGLES) */}
       {subTab === "equipment" && (
         <div className="clean-stack">
-          <div className="bento-card minimal-list-card">
-            <div className="minimal-card-head">
-              <div>
-                <span className="bento-eyebrow">Equipo y material</span>
-                <h3 style={{ margin: "2px 0 0", fontSize: "1rem" }}>Qué equipo se lleva</h3>
-              </div>
-              <span className="mono helper-text">{equipmentSupplies.length} ítems</span>
-            </div>
+          <div className="bento-card minimal-list-card" style={{ padding: 0 }}>
+            <button
+              type="button"
+              className="minimal-collapse-btn"
+              onClick={() => setEquipOpen((v) => !v)}
+            >
+              <span>
+                <strong>Equipo y material</strong>{" "}
+                <span className="helper-text">({equipmentSupplies.length})</span>
+              </span>
+              <span className="toggle-state-text">{equipOpen ? "Ocultar" : "Mostrar"}</span>
+            </button>
 
-            {equipmentSupplies.length === 0 ? (
-              <p className="helper-text">No hay equipo especial registrado.</p>
-            ) : (
-              <div className="hairline-list">
-                {equipmentSupplies.map((s) => {
-                  const mine = (s.claimers || []).includes(myEmail);
-                  const owners = (s.claimers || []).map((em) => userByEmail.get(em.toLowerCase()) || em);
-                  return (
-                    <div key={s.id} className="hairline-row">
-                      <div className="hairline-row-info">
-                        <strong>{s.name}</strong>
-                        <span className="helper-text">
-                          {s.activityTitle}
-                          {owners.length > 0 ? ` · Lleva: ${owners.join(", ")}` : " · Sin asignar"}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${mine ? "btn-primary" : ""}`}
-                        disabled={!canWrite}
-                        onClick={() => (isRestricted ? onRestrictedAttempt?.() : onToggleSupplyClaim(s.id))}
-                      >
-                        {mine ? "Lo llevo ✓" : "Yo lo llevo"}
-                      </button>
-                    </div>
-                  );
-                })}
+            {equipOpen && (
+              <div style={{ padding: "0 18px 14px" }}>
+                {equipmentSupplies.length === 0 ? (
+                  <p className="helper-text">No hay equipo especial registrado.</p>
+                ) : (
+                  <div className="hairline-list">
+                    {equipmentSupplies.map((s) => {
+                      const mine = s.claimers.includes(myEmail);
+                      const owners = s.claimers.map((em) => userByEmail.get(em) || em);
+                      return (
+                        <div key={s.key} className="hairline-row">
+                          <div className="hairline-row-info">
+                            <strong>{s.name}</strong>
+                            <span className="helper-text">
+                              {s.sources.join(", ")}
+                              {owners.length > 0 ? ` · Lleva: ${owners.join(", ")}` : " · Sin asignar"}
+                            </span>
+                          </div>
+                          <div className="row-actions-inline">
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                className="text-danger-btn"
+                                onClick={() => handleDeleteEquipmentGroup(s)}
+                              >
+                                Eliminar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${mine ? "btn-primary" : ""}`}
+                              disabled={!canWrite}
+                              onClick={() => (isRestricted ? onRestrictedAttempt?.() : onToggleSupplyClaim(s.id))}
+                            >
+                              {mine ? "Lo llevo" : "Yo lo llevo"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
 
           {boardGameActivity && (
-            <div className="bento-card minimal-list-card">
-              <div className="minimal-card-head">
-                <div>
-                  <span className="bento-eyebrow">Juegos de mesa</span>
-                  <h3 style={{ margin: "2px 0 0", fontSize: "1rem", display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    <Dices size={15} /> Qué juegos llevamos
-                  </h3>
-                </div>
-              </div>
+            <div className="bento-card minimal-list-card" style={{ padding: 0 }}>
+              <button
+                type="button"
+                className="minimal-collapse-btn"
+                onClick={() => setGamesOpen((v) => !v)}
+              >
+                <span>
+                  <strong>Juegos de mesa</strong>{" "}
+                  <span className="helper-text">({boardGames.length})</span>
+                </span>
+                <span className="toggle-state-text">{gamesOpen ? "Ocultar" : "Mostrar"}</span>
+              </button>
 
-              <div className="hairline-list">
-                {boardGames.map((bg) => {
-                  const isMine = (bg.ownerEmail || "").toLowerCase() === myEmail;
-                  return (
-                    <div key={bg.id} className="hairline-row">
-                      <div className="hairline-row-info">
-                        <strong>{bg.name}</strong>
-                        <span className="helper-text">
-                          {bg.ownerName ? `Lleva: ${bg.ownerName}` : "Sin asignar"}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${isMine ? "btn-primary" : ""}`}
-                        disabled={!canWrite}
-                        onClick={() =>
-                          isRestricted
-                            ? onRestrictedAttempt?.()
-                            : onToggleBoardGameOwner(boardGameActivity.id, bg.id)
-                        }
-                      >
-                        {isMine ? "Lo llevo ✓" : "Yo lo llevo"}
+              {gamesOpen && (
+                <div style={{ padding: "0 18px 16px" }}>
+                  <div className="hairline-list">
+                    {boardGames.map((bg) => {
+                      const isMine = (bg.ownerEmail || "").toLowerCase() === myEmail;
+                      return (
+                        <div key={bg.id} className="hairline-row">
+                          <div className="hairline-row-info">
+                            <strong>{bg.name}</strong>
+                            <span className="helper-text">
+                              {bg.ownerName ? `Lleva: ${bg.ownerName}` : "Sin asignar"}
+                            </span>
+                          </div>
+                          <div className="row-actions-inline">
+                            {isAdmin && onDeleteBoardGame && (
+                              <button
+                                type="button"
+                                className="text-danger-btn"
+                                onClick={() => {
+                                  if (window.confirm(`¿Eliminar "${bg.name}"?`)) {
+                                    onDeleteBoardGame(boardGameActivity.id, bg.id);
+                                  }
+                                }}
+                              >
+                                Eliminar
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${isMine ? "btn-primary" : ""}`}
+                              disabled={!canWrite}
+                              onClick={() =>
+                                isRestricted
+                                  ? onRestrictedAttempt?.()
+                                  : onToggleBoardGameOwner(boardGameActivity.id, bg.id)
+                              }
+                            >
+                              {isMine ? "Lo llevo" : "Yo lo llevo"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {canWrite && !isRestricted && (
+                    <form className="inline-row-sm" style={{ marginTop: 12 }} onSubmit={handleAddGame}>
+                      <input
+                        type="text"
+                        className="input-field"
+                        placeholder="Agregar otro juego que llevas (ej. Uno, Catan...)"
+                        value={newGameName}
+                        onChange={(e) => setNewGameName(e.target.value)}
+                        maxLength={80}
+                      />
+                      <button type="submit" className="btn btn-sm" disabled={!newGameName.trim() || addingGame}>
+                        + Agregar
                       </button>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {canWrite && !isRestricted && (
-                <form className="inline-row-sm" style={{ marginTop: 12 }} onSubmit={handleAddGame}>
-                  <input
-                    type="text"
-                    className="input-field"
-                    placeholder="Agregar otro juego que llevas (ej. Uno, Catan...)"
-                    value={newGameName}
-                    onChange={(e) => setNewGameName(e.target.value)}
-                    maxLength={80}
-                  />
-                  <button type="submit" className="btn btn-sm" disabled={!newGameName.trim() || addingGame}>
-                    + Agregar
-                  </button>
-                </form>
+                    </form>
+                  )}
+                </div>
               )}
             </div>
           )}
         </div>
       )}
 
-      {/* SUB-VISTA 3: SÚPER Y GASTOS */}
+      {/* SUB-VISTA 3: SÚPER Y GASTOS (SECCIONES COLAPSABLES + ELIMINAR + ESCÁNER) */}
       {subTab === "super" && (
         <div className="clean-stack">
-          {/* Resumen en 1 línea + acciones solo para admin */}
           <div className="bento-card super-summary-strip">
             <div className="super-summary-metrics">
               <div>
@@ -643,18 +733,17 @@ export default function LogisticsView({
                   disabled={scanning}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  <Camera size={14} />
-                  <span>{scanning ? "Leyendo ticket..." : "Escanear ticket"}</span>
+                  {scanning ? "Leyendo ticket..." : "Escanear ticket"}
                 </button>
                 <button
                   type="button"
                   className="btn btn-sm"
                   onClick={() => setExpenseFormOpen((v) => !v)}
                 >
-                  <Plus size={14} /> Gasto
+                  + Gasto
                 </button>
                 <button type="button" className="btn btn-sm" onClick={handleCopySuperList}>
-                  <Copy size={14} /> Copiar lista
+                  Copiar lista
                 </button>
               </div>
             )}
@@ -711,14 +800,14 @@ export default function LogisticsView({
             </form>
           )}
 
-          {/* Lista del Súper agrupada por secciones */}
+          {/* Lista del Súper agrupada por secciones COLAPSABLES */}
           <div className="bento-card minimal-list-card">
             <div className="minimal-card-head">
               <div>
                 <span className="bento-eyebrow">Compras del viernes</span>
                 <h3 style={{ margin: "2px 0 0", fontSize: "1rem" }}>Lista del Súper por sección</h3>
               </div>
-              <span className="helper-text">{isAdmin ? "Toca para marcar comprado" : "Solo lectura"}</span>
+              <span className="helper-text">Toca una sección para desplegar</span>
             </div>
 
             {isAdmin && (
@@ -746,76 +835,128 @@ export default function LogisticsView({
               </form>
             )}
 
-            {superGroups.map((g) => (
-              <div key={g.category} className="super-section-group">
-                <div className="super-section-title">{g.category}</div>
-                <div className="hairline-list">
-                  {g.items.map((it) => {
-                    const bought = checkedSet.has(it.id);
-                    return (
-                      <div
-                        key={it.id}
-                        className={`hairline-row super-thin-row ${bought ? "is-bought" : ""} ${isAdmin ? "is-clickable" : ""}`}
-                        onClick={() => isAdmin && handleToggleSuperCheck(it.id)}
-                        role={isAdmin ? "button" : undefined}
-                        tabIndex={isAdmin ? 0 : undefined}
-                        onKeyDown={(e) => {
-                          if (isAdmin && (e.key === "Enter" || e.key === " ")) {
-                            e.preventDefault();
-                            handleToggleSuperCheck(it.id);
-                          }
-                        }}
-                      >
-                        <div className="super-thin-left">
-                          <span className={`thin-check-dot ${bought ? "is-checked" : ""}`}>
-                            {bought && <Check size={11} />}
-                          </span>
-                          <span className="super-thin-name">{it.name}</span>
-                          {it.qty_hint && <span className="helper-text">· {it.qty_hint}</span>}
-                        </div>
-                        <span className="helper-text super-thin-src">{it.sourceTitle}</span>
+            <div className="super-accordion-list">
+              {superGroups.map((g) => {
+                const isOpen = Boolean(openSuperCats[g.category]);
+                const doneInCat = g.items.filter((it) => checkedSet.has(it.id)).length;
+                return (
+                  <div key={g.category} className="super-accordion-item">
+                    <button
+                      type="button"
+                      className="super-accordion-trigger"
+                      onClick={() => toggleSuperCat(g.category)}
+                    >
+                      <span className="super-section-title" style={{ margin: 0 }}>
+                        {g.category}{" "}
+                        <span className="mono" style={{ fontWeight: 600 }}>
+                          ({doneInCat}/{g.items.length})
+                        </span>
+                      </span>
+                      <span className="toggle-state-text">{isOpen ? "Ocultar" : "Mostrar"}</span>
+                    </button>
+
+                    {isOpen && (
+                      <div className="hairline-list" style={{ paddingBottom: 6 }}>
+                        {g.items.map((it) => {
+                          const bought = checkedSet.has(it.id);
+                          return (
+                            <div
+                              key={it.id}
+                              className={`hairline-row super-thin-row ${bought ? "is-bought" : ""}`}
+                            >
+                              <div
+                                className={`super-thin-left ${isAdmin ? "is-clickable" : ""}`}
+                                onClick={() => isAdmin && handleToggleSuperCheck(it.id)}
+                                role={isAdmin ? "button" : undefined}
+                                tabIndex={isAdmin ? 0 : undefined}
+                                onKeyDown={(e) => {
+                                  if (isAdmin && (e.key === "Enter" || e.key === " ")) {
+                                    e.preventDefault();
+                                    handleToggleSuperCheck(it.id);
+                                  }
+                                }}
+                              >
+                                <span className={`thin-check-dot ${bought ? "is-checked" : ""}`}>
+                                  {bought ? "✓" : ""}
+                                </span>
+                                <span className="super-thin-name">{it.name}</span>
+                                {it.qty_hint && <span className="helper-text">· {it.qty_hint}</span>}
+                              </div>
+
+                              <div className="row-actions-inline">
+                                <span className="helper-text super-thin-src">{it.sourceTitle}</span>
+                                {isAdmin && onDeleteSupply && (
+                                  <button
+                                    type="button"
+                                    className="text-danger-btn"
+                                    onClick={() => {
+                                      if (window.confirm(`¿Eliminar "${it.name}" de la lista del súper?`)) {
+                                        onDeleteSupply(it.id);
+                                      }
+                                    }}
+                                  >
+                                    Eliminar
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Gastos registrados */}
+          {/* Gastos registrados (colapsable) */}
           {expenses.length > 0 && (
-            <div className="bento-card minimal-list-card">
-              <div className="minimal-card-head">
-                <span className="bento-eyebrow">Gastos registrados ({expenses.length})</span>
-              </div>
-              <div className="hairline-list">
-                {expenses.map((exp) => (
-                  <div key={exp.id} className="hairline-row">
-                    <div className="hairline-row-info">
-                      <strong>{exp.title}</strong>
-                      <span className="helper-text">
-                        {exp.paid_by_name || exp.paid_by_email}
-                        {exp.notes ? ` · ${exp.notes}` : ""}
-                      </span>
+            <div className="bento-card minimal-list-card" style={{ padding: 0 }}>
+              <button
+                type="button"
+                className="minimal-collapse-btn"
+                onClick={() => setExpensesOpen((v) => !v)}
+              >
+                <span>
+                  <strong>Gastos registrados</strong>{" "}
+                  <span className="helper-text">({expenses.length})</span>
+                </span>
+                <span className="toggle-state-text">{expensesOpen ? "Ocultar" : "Mostrar"}</span>
+              </button>
+              {expensesOpen && (
+                <div className="hairline-list" style={{ padding: "0 18px 14px" }}>
+                  {expenses.map((exp) => (
+                    <div key={exp.id} className="hairline-row">
+                      <div className="hairline-row-info">
+                        <strong>{exp.title}</strong>
+                        <span className="helper-text">
+                          {exp.paid_by_name || exp.paid_by_email}
+                          {exp.notes ? ` · ${exp.notes}` : ""}
+                        </span>
+                      </div>
+                      <div className="row-actions-inline">
+                        <span className="mono" style={{ fontWeight: 700 }}>
+                          ${Number(exp.amount_mxn).toLocaleString("es-MX")}
+                        </span>
+                        {(isAdmin || (exp.paid_by_email || "").toLowerCase() === myEmail) && (
+                          <button
+                            type="button"
+                            className="text-danger-btn"
+                            onClick={() => {
+                              if (window.confirm(`¿Eliminar gasto "${exp.title}"?`)) {
+                                onDeleteExpense(exp.id);
+                              }
+                            }}
+                          >
+                            Eliminar
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                      <span className="mono" style={{ fontWeight: 700 }}>
-                        ${Number(exp.amount_mxn).toLocaleString("es-MX")}
-                      </span>
-                      {(isAdmin || (exp.paid_by_email || "").toLowerCase() === myEmail) && (
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          title="Eliminar gasto"
-                          onClick={() => onDeleteExpense(exp.id)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -823,9 +964,8 @@ export default function LogisticsView({
 
       {onNavigateTab && (
         <div className="flow-next-strip">
-          <button type="button" className="btn btn-sm flow-next-btn" onClick={() => onNavigateTab("group")}>
-            <span>Siguiente: El Grupo y tu Pus.io</span>
-            <ArrowRight size={14} />
+          <button type="button" className="btn btn-primary flow-next-cta" onClick={() => onNavigateTab("group")}>
+            Continuar a 3 · El Grupo →
           </button>
         </div>
       )}
