@@ -502,3 +502,66 @@ def test_expense_validation_and_newest_first_sort_parity():
     assert e1.status_code == 201 and e2.status_code == 201
     boot = client.get("/api/bootstrap", headers=_auth("tito@test.com")).json()
     assert [e["title"] for e in boot["expenses"]] == ["Segundo", "Primero"]
+
+
+def test_postgres_get_bootstrap_state_without_settings_table(monkeypatch):
+    """Regresión: PostgresRepository.get_bootstrap_state no debe lanzar NameError ni fallar si p26_settings no existe."""
+    class _FakeCur:
+        def __init__(self):
+            self._last_sql = ""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, params=None):
+            self._last_sql = str(sql)
+            if "p26_settings" in self._last_sql:
+                raise RuntimeError("relation public.p26_settings does not exist")
+
+        def fetchone(self):
+            if "json_build_object" in self._last_sql:
+                return {
+                    "state": {
+                        "users": [{"id": 1, "email": "tito@test.com", "name": "Tito", "role": "admin", "attendance": "confirmed"}],
+                        "activities": [],
+                        "activity_votes": [],
+                        "supplies": [],
+                        "supply_claims": [],
+                        "cars": [],
+                        "car_passengers": [],
+                        "expenses": [],
+                        "contest_submissions": [],
+                        "contest_votes": [],
+                    }
+                }
+            return None
+
+    import psycopg as _psycopg_mod
+
+    class _FakeConn:
+        def __init__(self):
+            self.closed = False
+            self.autocommit = True
+            self.info = type("_Info", (), {"transaction_status": _psycopg_mod.pq.TransactionStatus.IDLE})()
+
+        def cursor(self):
+            return _FakeCur()
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(_psycopg_mod, "connect", lambda *a, **kw: _FakeConn())
+    pg = PostgresRepository("postgresql://fake:fake@localhost:5432/postgres", max_pool_size=2, checkout_timeout=0.5)
+    try:
+        state = pg.get_bootstrap_state()
+        assert len(state["users"]) == 1
+        assert "event_config" in state
+        assert state["event_config"]["voting_override"] == "auto"
+    finally:
+        pg.close()

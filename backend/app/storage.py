@@ -1531,7 +1531,7 @@ class PostgresRepository:
         ]
         ser_subs.sort(key=lambda x: x["votes_count"], reverse=True)
 
-        event_cfg = self._load_event_config_in_cur(conn, cur)
+        event_cfg = self.get_event_config()
         return {
             "users": users,
             "activities": ser_acts,
@@ -1540,7 +1540,7 @@ class PostgresRepository:
             "expenses": expenses,
             "contest_submissions": ser_subs,
             "quorum_threshold": quorum,
-            "event_config": compute_event_status(event_cfg),
+            "event_config": event_cfg,
         }
 
     def _load_event_config_in_cur(self, conn: Any, cur: Any) -> dict[str, Any]:
