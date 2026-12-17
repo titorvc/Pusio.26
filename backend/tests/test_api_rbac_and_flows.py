@@ -292,3 +292,25 @@ def test_event_config_voting_lock_and_car_leave(client: TestClient):
     reopened = client.patch("/api/admin/event-config", json={"voting_override": "open"}, headers=tito)
     assert reopened.status_code == 200 and reopened.json()["is_voting_open"] is True
     assert client.post(f"/api/activities/{act['id']}/vote", json={"vote_type": "up"}, headers=alex).status_code == 200
+
+
+def test_member_can_mark_super_bought_and_scan_receipt_while_restricted_blocked(client: TestClient):
+    alex = auth_headers("alejandroaltamiranopuc@gmail.com")
+    andres = auth_headers("ayorasuasteandresmiguel@gmail.com")
+
+    # Restricted voter queda bloqueado (403)
+    assert client.post("/api/super/mark-bought", json={"supply_ids": [101], "bought": True}, headers=andres).status_code == 403
+    assert client.post("/api/expenses/scan-receipt", json={"image_base64": "a" * 30}, headers=andres).status_code == 403
+
+    # Miembro normal sí puede marcar artículos comprados y escanear ticket (fallback sin API key)
+    marked = client.post("/api/super/mark-bought", json={"supply_ids": [101, 102], "bought": True}, headers=alex)
+    assert marked.status_code == 200
+    assert 101 in marked.json()["super_checked_ids"] and 102 in marked.json()["super_checked_ids"]
+
+    unmarked = client.post("/api/super/mark-bought", json={"supply_ids": [101], "bought": False}, headers=alex)
+    assert unmarked.status_code == 200
+    assert 101 not in unmarked.json()["super_checked_ids"] and 102 in unmarked.json()["super_checked_ids"]
+
+    scan = client.post("/api/expenses/scan-receipt", json={"image_base64": "a" * 30, "mime_type": "image/jpeg"}, headers=alex)
+    assert scan.status_code == 200
+    assert scan.json()["source"] == "fallback"

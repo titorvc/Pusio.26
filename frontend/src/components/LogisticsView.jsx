@@ -58,6 +58,7 @@ export default function LogisticsView({
   onDeleteBoardGame,
   onCreateBasicSupply,
   onUpdateEventConfig,
+  onMarkSuperBought,
   onCreateExpense,
   onDeleteExpense,
   onScanReceipt,
@@ -119,6 +120,7 @@ export default function LogisticsView({
   const [expTitle, setExpTitle] = useState("");
   const [expAmount, setExpAmount] = useState("");
   const [expNotes, setExpNotes] = useState("");
+  const [expBoughtIds, setExpBoughtIds] = useState([]);
   const [savingExp, setSavingExp] = useState(false);
 
   const [newSuperName, setNewSuperName] = useState("");
@@ -142,6 +144,11 @@ export default function LogisticsView({
     () => superGroups.reduce((acc, g) => acc + g.items.filter((it) => checkedSet.has(it.id)).length, 0),
     [superGroups, checkedSet]
   );
+  const pendingSuperItems = useMemo(
+    () => superGroups.flatMap((g) => g.items).filter((it) => !checkedSet.has(it.id)),
+    [superGroups, checkedSet]
+  );
+  const canShop = !isRestricted;
 
   const userByEmail = useMemo(
     () => new Map(users.map((u) => [(u.email || "").toLowerCase(), u.name])),
@@ -258,11 +265,16 @@ export default function LogisticsView({
   };
 
   const handleToggleSuperCheck = (supplyId) => {
-    if (!isAdmin) return;
-    const next = new Set(checkedSet);
-    if (next.has(supplyId)) next.delete(supplyId);
-    else next.add(supplyId);
-    onUpdateEventConfig({ super_checked_ids: Array.from(next) });
+    if (!canShop) return onRestrictedAttempt?.();
+    const currentlyBought = checkedSet.has(supplyId);
+    if (onMarkSuperBought) {
+      onMarkSuperBought([supplyId], !currentlyBought);
+    } else if (isAdmin && onUpdateEventConfig) {
+      const next = new Set(checkedSet);
+      if (currentlyBought) next.delete(supplyId);
+      else next.add(supplyId);
+      onUpdateEventConfig({ super_checked_ids: Array.from(next) });
+    }
   };
 
   const handleAddSuperItem = async (e) => {
@@ -286,6 +298,7 @@ export default function LogisticsView({
 
   const handleCreateExpense = async (e) => {
     e.preventDefault();
+    if (!canShop) return onRestrictedAttempt?.();
     if (!expTitle.trim() || !Number(expAmount) || savingExp) return;
     setSavingExp(true);
     try {
@@ -296,9 +309,13 @@ export default function LogisticsView({
         category: "super",
         notes: expNotes.trim()
       });
+      if (expBoughtIds.length > 0 && onMarkSuperBought) {
+        await onMarkSuperBought(expBoughtIds, true);
+      }
       setExpTitle("");
       setExpAmount("");
       setExpNotes("");
+      setExpBoughtIds([]);
       setExpenseFormOpen(false);
       setScanResult(null);
     } finally {
@@ -310,6 +327,7 @@ export default function LogisticsView({
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = "";
+    if (!canShop) return onRestrictedAttempt?.();
     setScanning(true);
     setScanResult(null);
     try {
@@ -321,8 +339,9 @@ export default function LogisticsView({
       if (res) {
         setScanResult(res);
         if (Array.isArray(res.matched_supply_ids) && res.matched_supply_ids.length > 0) {
-          const merged = new Set([...checkedSet, ...res.matched_supply_ids]);
-          onUpdateEventConfig({ super_checked_ids: Array.from(merged) });
+          if (onMarkSuperBought) {
+            await onMarkSuperBought(res.matched_supply_ids, true);
+          }
         }
         if (res.total_mxn > 0) {
           setExpTitle(`Súper · ${res.store || "Ticket"}`);
@@ -712,12 +731,14 @@ export default function LogisticsView({
               </div>
               <span className="topbar-sep" aria-hidden="true" />
               <div>
-                <span className="bento-eyebrow">Súper</span>
-                <div className="mono super-metric-num">{checkedSuperCount}/{totalSuperItems}</div>
+                <span className="bento-eyebrow">Faltan por comprar</span>
+                <div className="mono super-metric-num">
+                  {Math.max(0, totalSuperItems - checkedSuperCount)} / {totalSuperItems}
+                </div>
               </div>
             </div>
 
-            {isAdmin && (
+            {canShop && (
               <div className="super-admin-actions">
                 <input
                   ref={fileInputRef}
@@ -733,18 +754,20 @@ export default function LogisticsView({
                   disabled={scanning}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  {scanning ? "Leyendo ticket..." : "Escanear ticket"}
+                  {scanning ? "Leyendo ticket..." : "Subir ticket"}
                 </button>
                 <button
                   type="button"
                   className="btn btn-sm"
                   onClick={() => setExpenseFormOpen((v) => !v)}
                 >
-                  + Gasto
+                  + Registrar gasto
                 </button>
-                <button type="button" className="btn btn-sm" onClick={handleCopySuperList}>
-                  Copiar lista
-                </button>
+                {isAdmin && (
+                  <button type="button" className="btn btn-sm" onClick={handleCopySuperList}>
+                    Copiar faltantes
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -753,20 +776,20 @@ export default function LogisticsView({
             <div className="bento-card" style={{ padding: "12px 14px", borderColor: "var(--accent)" }}>
               <strong style={{ fontSize: "0.86rem" }}>
                 {scanResult.source === "gemini"
-                  ? `Ticket leído (${scanResult.store}) · $${scanResult.total_mxn} MXN · ${scanResult.matched_supply_ids?.length || 0} artículos marcados`
+                  ? `Ticket leído (${scanResult.store}) · $${scanResult.total_mxn} MXN · ${scanResult.matched_supply_ids?.length || 0} artículos descontados de la lista`
                   : scanResult.reason}
               </strong>
             </div>
           )}
 
-          {isAdmin && expenseFormOpen && (
+          {canShop && expenseFormOpen && (
             <form className="bento-card minimal-form-body" onSubmit={handleCreateExpense}>
-              <span className="bento-eyebrow">Registrar gasto real</span>
+              <span className="bento-eyebrow">Registrar gasto del súper</span>
               <div className="minimal-grid-2">
                 <input
                   type="text"
                   className="input-field"
-                  placeholder="Concepto (ej. Súper Chedraui)"
+                  placeholder="Concepto (ej. Súper Chedraui / Hielo)"
                   value={expTitle}
                   onChange={(e) => setExpTitle(e.target.value)}
                   required
@@ -789,9 +812,37 @@ export default function LogisticsView({
                 value={expNotes}
                 onChange={(e) => setExpNotes(e.target.value)}
               />
+
+              {pendingSuperItems.length > 0 && (
+                <div>
+                  <span className="helper-text" style={{ display: "block", marginBottom: 6 }}>
+                    Marca lo que ya compraste (se descontará de la lista del súper):
+                  </span>
+                  <div className="inline-titles-list">
+                    {pendingSuperItems.map((it) => {
+                      const picked = expBoughtIds.includes(it.id);
+                      return (
+                        <button
+                          key={it.id}
+                          type="button"
+                          className={`filter-chip ${picked ? "is-active" : ""}`}
+                          onClick={() =>
+                            setExpBoughtIds((prev) =>
+                              prev.includes(it.id) ? prev.filter((x) => x !== it.id) : [...prev, it.id]
+                            )
+                          }
+                        >
+                          {picked ? "✓ " : ""}{it.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div style={{ display: "flex", gap: 8 }}>
                 <button type="submit" className="btn btn-primary btn-sm" disabled={savingExp}>
-                  {savingExp ? "Guardando..." : "Guardar gasto"}
+                  {savingExp ? "Guardando..." : "Guardar gasto y descontar"}
                 </button>
                 <button type="button" className="btn btn-sm" onClick={() => setExpenseFormOpen(false)}>
                   Cancelar
@@ -865,12 +916,12 @@ export default function LogisticsView({
                               className={`hairline-row super-thin-row ${bought ? "is-bought" : ""}`}
                             >
                               <div
-                                className={`super-thin-left ${isAdmin ? "is-clickable" : ""}`}
-                                onClick={() => isAdmin && handleToggleSuperCheck(it.id)}
-                                role={isAdmin ? "button" : undefined}
-                                tabIndex={isAdmin ? 0 : undefined}
+                                className={`super-thin-left ${canShop ? "is-clickable" : ""}`}
+                                onClick={() => canShop && handleToggleSuperCheck(it.id)}
+                                role={canShop ? "button" : undefined}
+                                tabIndex={canShop ? 0 : undefined}
                                 onKeyDown={(e) => {
-                                  if (isAdmin && (e.key === "Enter" || e.key === " ")) {
+                                  if (canShop && (e.key === "Enter" || e.key === " ")) {
                                     e.preventDefault();
                                     handleToggleSuperCheck(it.id);
                                   }

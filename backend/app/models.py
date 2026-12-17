@@ -122,3 +122,9 @@ class ScanReceiptRequest(BaseModel):
     mime_type: str = Field(default="image/jpeg", max_length=40)
 
 
+class MarkSuperBoughtRequest(BaseModel):
+    supply_ids: list[int] = Field(..., min_length=1, max_length=100)
+    bought: bool = True
+
+
+

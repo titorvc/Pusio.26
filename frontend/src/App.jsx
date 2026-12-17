@@ -531,6 +531,31 @@ export default function App() {
       })
     );
 
+  const handleMarkSuperBought = (supplyIds, bought = true) =>
+    runApi(
+      () =>
+        apiRequest("/api/super/mark-bought", {
+          method: "POST",
+          body: { supply_ids: supplyIds, bought },
+          token: tokenRef.current
+        }),
+      bought ? "Marcado como comprado" : "Devuelto a pendientes",
+      (prev) => {
+        const cur = new Set((prev.event_config?.super_checked_ids || []).map(Number));
+        supplyIds.forEach((id) => {
+          if (bought) cur.add(Number(id));
+          else cur.delete(Number(id));
+        });
+        return {
+          ...prev,
+          event_config: {
+            ...(prev.event_config || {}),
+            super_checked_ids: Array.from(cur)
+          }
+        };
+      }
+    );
+
   const handleScanReceipt = async (payload) => {
     try {
       const res = await apiRequest("/api/expenses/scan-receipt", {
@@ -673,6 +698,7 @@ export default function App() {
               runApi(() => apiRequest("/api/supplies", { method: "POST", body: payload, token }), "Agregado a la Lista del Súper")
             }
             onUpdateEventConfig={handleUpdateEventConfig}
+            onMarkSuperBought={handleMarkSuperBought}
             onCreateExpense={(payload) =>
               runApi(() => apiRequest("/api/expenses", { method: "POST", body: payload, token }), "Gasto registrado")
             }

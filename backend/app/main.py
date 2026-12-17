@@ -25,6 +25,7 @@ from .models import (
     CreateBoardGameRequest,
     CreateExpenseRequest,
     CreateSupplyRequest,
+    MarkSuperBoughtRequest,
     ScanReceiptRequest,
     SuggestSuppliesRequest,
     UpdateActivityScheduleRequest,
@@ -381,7 +382,7 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
     @app.post("/api/expenses/scan-receipt")
     def scan_receipt(
         body: ScanReceiptRequest,
-        user: AuthenticatedUser = Depends(require_admin),
+        user: AuthenticatedUser = Depends(require_member_or_admin),
     ):
         state = _get_repo().get_bootstrap_state()
         supplies_catalog = [
@@ -405,6 +406,29 @@ def create_app(repo=None, settings: Settings | None = None) -> FastAPI:
             {"source": result.get("source"), "matched": len(result.get("matched_supply_ids") or [])},
         )
         return result
+
+    @app.post("/api/super/mark-bought")
+    def mark_super_bought(
+        body: MarkSuperBoughtRequest,
+        user: AuthenticatedUser = Depends(require_member_or_admin),
+    ):
+        repo_inst = _get_repo()
+        current = set(repo_inst.get_event_config().get("super_checked_ids") or [])
+        if body.bought:
+            current.update(int(x) for x in body.supply_ids)
+        else:
+            current.difference_update(int(x) for x in body.supply_ids)
+        updated = repo_inst.update_event_config({"super_checked_ids": sorted(current)})
+        repo_inst.log_audit(
+            user.email,
+            user.role,
+            "mark_super_bought",
+            "super",
+            ",".join(str(x) for x in body.supply_ids[:10]),
+            True,
+            {"bought": body.bought, "count": len(body.supply_ids)},
+        )
+        return updated
 
     # --- El Grupo & Concurso Pus.io ---
     @app.patch("/api/group/attendance")
